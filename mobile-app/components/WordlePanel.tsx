@@ -54,7 +54,7 @@ export function PanelChoice({ label, active, onPress, palette }: {
 export function PanelAction({ label, hint, onPress, palette, disabled = false }: {
   label: string; hint?: string; onPress: () => void; palette: PanelPalette; disabled?: boolean;
 }) {
-  return <Pressable accessibilityRole="button" accessibilityState={{ disabled }} accessibilityHint={hint} disabled={disabled}
+  return <Pressable accessibilityRole="button" accessibilityState={{ disabled }} accessibilityLabel={label} accessibilityHint={hint} disabled={disabled}
     onPress={onPress} style={({ pressed }) => [styles.action, { borderColor: palette.border, opacity: pressed ? .72 : disabled ? .55 : 1 }]}>
     <View style={styles.headerCopy}>
       <Text style={[styles.actionTitle, { color: palette.text }]}>{label}</Text>

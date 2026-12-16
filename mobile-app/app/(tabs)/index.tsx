@@ -100,8 +100,10 @@ export default function GameScreen() {
   } = useGameState();
 
   const { width, height } = useWindowDimensions();
-  const isWide = width >= 760;
-  const isShort = height < 740;
+  const [layoutReady, setLayoutReady] = useState(Platform.OS !== 'web');
+  useEffect(() => { setLayoutReady(true); }, []);
+  const isWide = layoutReady && width >= 760;
+  const isShort = layoutReady && height < 740;
   const supportsVibration = Platform.OS !== 'web'
     || (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function');
   const [view, setView] = useState<AppView>('mode');
@@ -990,8 +992,8 @@ export default function GameScreen() {
   );
 
   return (
-    <SafeAreaView style={[styles.container, themed.root, view === 'mode' && styles.lobbyFrame]}>
-      <View style={[styles.appFrame, themed.root, isWide && styles.appFrameWide, view === 'mode' && styles.lobbyFrame, view === 'mode' && isWide && styles.appFrameHomeWide]}>
+    <SafeAreaView style={[styles.container, themed.root, view === 'mode' && settings.theme === 'dark' && styles.lobbyFrame]}>
+      <View style={[styles.appFrame, themed.root, isWide && styles.appFrameWide, view === 'mode' && settings.theme === 'dark' && styles.lobbyFrame, view === 'mode' && isWide && styles.appFrameHomeWide]}>
         {view === 'splash' && (
           <View style={[styles.screen, themed.root]}>
             <View style={styles.splashBody}>

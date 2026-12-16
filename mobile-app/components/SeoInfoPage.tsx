@@ -1,7 +1,7 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, type Href } from 'expo-router';
 import Head from 'expo-router/head';
-import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 const SITE_URL = 'https://wordle-unlimited-party.vercel.app';
 export const infoColors = {
@@ -60,7 +60,9 @@ export function SeoInfoPage({ path, title, description, eyebrow, sections, child
   const cleanTitle = title.replace(' - Wordle Unlimited Party', '').replace(' Wordle Unlimited Party', '');
   const art = pageArt[path] ?? pageArt['/features'];
   const { width } = useWindowDimensions();
-  const compact = width < 730;
+  const [layoutReady, setLayoutReady] = useState(Platform.OS !== 'web');
+  useEffect(() => { setLayoutReady(true); }, []);
+  const compact = !layoutReady || width < 730;
   const legal = path === '/terms' || path === '/privacy';
   const showLegend = path === '/how-to-play';
 
