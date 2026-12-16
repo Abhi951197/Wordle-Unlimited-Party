@@ -5,21 +5,12 @@ export default function ContactPage() {
     <SeoInfoPage
       path="/contact"
       title="Contact - Wordle Unlimited Party"
-      eyebrow="Contact"
-      description="Contact the Wordle Unlimited Party project for feedback, bug reports, SEO questions, and multiplayer word game improvements."
+      eyebrow="Feedback"
+      description="A guide to reporting a bug or sharing an idea about Wordle Unlimited Party."
       sections={[
-        {
-          title: 'Feedback',
-          body: 'Share feedback about gameplay, multiplayer rooms, voice chat, hints, design, or mobile responsiveness so the app can improve.',
-        },
-        {
-          title: 'Bug Reports',
-          body: 'When reporting a bug, include the device, browser, room mode, and what happened before the issue appeared.',
-        },
-        {
-          title: 'Search and Indexing',
-          body: 'This page exists so search engines and users can find project contact information without needing to run the game UI first.',
-        },
+        { title: "What should be better?", body: "Tell the person who shared the game with you what felt confusing or what you expected to happen. A specific example is more useful than a general rating." },
+        { title: "What to include in a bug report", body: "Include your device, browser, game mode, the steps leading up to the issue, and what you expected. A screenshot can help." },
+        { title: "Keep private details out", body: "Leave sign-in information, private chat, and active room codes out of screenshots or feedback you share publicly." },
       ]}
     />
   );

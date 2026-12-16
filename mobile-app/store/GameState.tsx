@@ -272,8 +272,8 @@ interface GameStateContextType {
   stats: Stats;
   dailyDate: string | null;
   dailyStreak: number;
-  startGame: (difficulty: string) => Promise<void>;
-  startDailyGame: () => Promise<void>;
+  startGame: (difficulty: string) => Promise<boolean>;
+  startDailyGame: () => Promise<'started' | 'played' | 'unavailable'>;
   createRoom: (difficulty: string, playerName: string, playerEmoji?: string) => Promise<boolean>;
   joinRoom: (roomId: string, playerName: string, playerEmoji?: string) => Promise<boolean>;
   registerLeaderboardProfile: (username: string, emoji?: string) => Promise<boolean>;
@@ -1339,8 +1339,10 @@ export const GameStateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       setWordLength(data.length);
       setDifficulty(diff);
       trackEvent('Game Started', { mode: 'solo', difficulty: diff });
+      return true;
     } catch {
-      showToast('Cannot reach backend - is it running?', 'error');
+      showToast('Could not load the puzzle. Check your connection and try again.', 'error');
+      return false;
     }
   };
 
@@ -1352,8 +1354,7 @@ export const GameStateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         const saved = JSON.parse(storedDaily);
         if (saved?.lastPlayedDate === todayKey) {
           setDailyStreak(saved?.streak ?? 0);
-          showToast(`Today's daily puzzle is already played. Streak: ${saved?.streak ?? 0}`, 'info');
-          return;
+          return 'played' as const;
         }
       }
       const leaderboardQuery = leaderboardProfile
@@ -1385,8 +1386,10 @@ export const GameStateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       setWordLength(data.length);
       setDifficulty('easy');
       trackEvent('Game Started', { mode: 'daily', difficulty: 'easy' });
+      return 'started' as const;
     } catch {
       showToast("Cannot load today's puzzle", 'error');
+      return 'unavailable' as const;
     }
   };
 

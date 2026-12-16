@@ -2,6 +2,7 @@ import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 
 interface KeyboardProps {
+  light?: boolean;
   onKeyPress: (key: string) => void;
   onEnter: () => void;
   onDelete: () => void;
@@ -30,8 +31,14 @@ const KEY_TEXT: Record<string, string> = {
   empty: '#ffffff',
 };
 
+const LIGHT_KEY_BG: Record<string, string> = {
+  ...KEY_BG, empty: '#DCEAE0', absent: '#909E95', banned: '#909E95',
+};
+const LIGHT_KEY_TEXT: Record<string, string> = {
+  ...KEY_TEXT, empty: '#163427', absent: '#132820', banned: '#132820',
+};
 export const Keyboard: React.FC<KeyboardProps> = ({
-  onKeyPress, onEnter, onDelete, letterStates,
+  onKeyPress, onEnter, onDelete, letterStates, light = false,
 }) => {
   const { width, height } = useWindowDimensions();
   const keyboardWidth = Math.min(width - 18, 420);
@@ -43,6 +50,8 @@ export const Keyboard: React.FC<KeyboardProps> = ({
   const keyHeight = Math.max(38, Math.min(54, Math.floor(height * 0.058)));
   const wideKeyWidth = Math.floor(normalKeyWidth * wideRatio);
 
+  const backgrounds = light ? LIGHT_KEY_BG : KEY_BG;
+  const foregrounds = light ? LIGHT_KEY_TEXT : KEY_TEXT;
   return (
     <View style={[styles.keyboard, { maxWidth: keyboardWidth }]}>
       {ROWS.map((row, rowIndex) => (
@@ -65,7 +74,7 @@ export const Keyboard: React.FC<KeyboardProps> = ({
                 style={[
                   styles.key,
                   { width: isEnter || isDel ? wideKeyWidth : normalKeyWidth, height: keyHeight },
-                  { backgroundColor: KEY_BG[state] ?? KEY_BG.empty },
+                  { backgroundColor: backgrounds[state] ?? backgrounds.empty, borderColor: light ? '#9BB8A5' : 'rgba(255,255,255,0.09)' },
                   isEnter && styles.enterKey,
                   isBanned && styles.bannedKey,
                 ]}
@@ -79,7 +88,7 @@ export const Keyboard: React.FC<KeyboardProps> = ({
                   style={[
                     styles.keyText,
                     (isEnter || isDel) && styles.actionText,
-                    { color: KEY_TEXT[state] ?? KEY_TEXT.empty },
+                    { color: isEnter ? '#FFFFFF' : (foregrounds[state] ?? foregrounds.empty) },
                   ]}
                 >
                   {isDel ? '⌫' : key}

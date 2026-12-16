@@ -15,6 +15,14 @@ const COLORS = {
   filledBorder: '#9BF0B0',
 } as const;
 
+const LIGHT_COLORS = {
+  ...COLORS,
+  absent: { bg: '#687C6E', border: '#687C6E' },
+  empty: { bg: '#FFFFFF', border: '#92A89B' },
+  locked: { bg: '#E8F0E9', border: '#B8C9BE' },
+  filledBorder: '#285D3F',
+} as const;
+
 // Always render this many rows so the grid height never jumps between difficulties
 const VISUAL_ROWS = 6;
 const IS_WEB = Platform.OS === 'web';
@@ -37,6 +45,7 @@ function useCellSize(wordLength: number, maxWidth?: number, maxHeight?: number) 
 
 // ── Props ─────────────────────────────────────────────────────────────────────
 interface WordGridProps {
+  light?: boolean;
   guesses:          string[];
   results:          string[][];
   currentGuess:     string;
@@ -50,6 +59,7 @@ interface WordGridProps {
 
 // ── Single animated tile ──────────────────────────────────────────────────────
 interface CellProps {
+  light: boolean;
   letter:          string;
   status:          string;
   colIndex:        number;
@@ -65,7 +75,7 @@ interface CellProps {
 const Cell = React.memo(function Cell({
   letter, status, colIndex, rowIndex,
   isJustSubmitted, isPastRow, isCurrentRow,
-  isLocked, invalidShake, size,
+  isLocked, invalidShake, size, light,
 }: CellProps) {
   const rotateY = useSharedValue(isPastRow && !isJustSubmitted ? 180 : 0);
   const scale   = useSharedValue(1);
@@ -105,24 +115,25 @@ const Cell = React.memo(function Cell({
 
   const cellStyle = useAnimatedStyle(() => {
     'worklet';
+    const palette = light ? LIGHT_COLORS : COLORS;
     if (isLocked) {
       return {
         transform: [{ translateX: 0 }, { scale: 1 }, { rotateY: '0deg' }],
-        backgroundColor: COLORS.locked.bg,
-        borderColor:     COLORS.locked.border,
+        backgroundColor: palette.locked.bg,
+        borderColor:     palette.locked.border,
       };
     }
     const flipped = rotateY.value > 90 || (isPastRow && !isJustSubmitted);
     const s = status as keyof typeof COLORS;
-    const col = (COLORS[s] as { bg: string; border: string }) ?? COLORS.empty;
+    const col = (palette[s] as { bg: string; border: string }) ?? palette.empty;
     return {
       transform: [
         { translateX: shakeX.value },
         { scale: scale.value },
         { rotateY: IS_WEB ? '0deg' : `${rotateY.value}deg` },
       ],
-      backgroundColor: flipped ? col.bg     : COLORS.empty.bg,
-      borderColor:     flipped ? col.border  : (letter ? COLORS.filledBorder : COLORS.empty.border),
+      backgroundColor: flipped ? col.bg     : palette.empty.bg,
+      borderColor:     flipped ? col.border  : (letter ? palette.filledBorder : palette.empty.border),
     };
   });
 
@@ -131,7 +142,7 @@ const Cell = React.memo(function Cell({
     const flipped = rotateY.value > 90 || (isPastRow && !isJustSubmitted);
     return {
       transform: [{ rotateY: IS_WEB ? '0deg' : (flipped ? '180deg' : '0deg') }],
-      color:     flipped && status === 'present' ? '#192319' : '#F8FAFC',
+      color: flipped && status === 'present' ? '#192319' : light && !flipped ? '#163427' : '#F8FAFC',
     };
   });
 
@@ -141,7 +152,7 @@ const Cell = React.memo(function Cell({
       accessibilityLabel={isLocked ? undefined : `Row ${rowIndex + 1}, letter ${colIndex + 1}: ${letter || 'empty'}${isPastRow ? status === 'correct' ? ', correct position' : status === 'present' ? ', in the word' : ', not in the word' : ''}`}
       style={[
       styles.cell,
-      { width: size, height: size, borderRadius: 8 },
+      { width: size, height: size, borderRadius: 8, shadowOpacity: light ? 0.04 : 0.12 },
       cellStyle,
     ]}>
       <Animated.Text style={[styles.cellText, { fontSize: size * 0.5 }, textStyle]}>
@@ -154,7 +165,7 @@ const Cell = React.memo(function Cell({
 // ── Grid ──────────────────────────────────────────────────────────────────────
 export const WordGrid: React.FC<WordGridProps> = ({
   guesses, results, currentGuess, wordLength,
-  invalidShake, lastSubmittedRow, maxGuesses, maxWidth, maxHeight,
+  invalidShake, lastSubmittedRow, maxGuesses, maxWidth, maxHeight, light = false,
 }) => {
   const cellSize = useCellSize(wordLength, maxWidth, maxHeight);
 
@@ -176,6 +187,7 @@ export const WordGrid: React.FC<WordGridProps> = ({
           letter={isLocked ? '' : (word[j] ?? '')}
           status={rowResults[j] ?? 'empty'}
           colIndex={j}
+          light={light}
           rowIndex={i}
           isJustSubmitted={isJustSubmitted}
           isPastRow={isPastRow}

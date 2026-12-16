@@ -1,29 +1,5 @@
-import { Link } from 'expo-router';
-import { StyleSheet } from 'react-native';
-
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-
-export default function ModalScreen() {
-  return (
-    <ThemedView style={styles.container}>
-      <ThemedText type="title">This is a modal</ThemedText>
-      <Link href="/" dismissTo style={styles.link}>
-        <ThemedText type="link">Go to home screen</ThemedText>
-      </Link>
-    </ThemedView>
-  );
+import { SeoInfoPage } from '@/components/SeoInfoPage';
+export default function LegacyPage() {
+  return <SeoInfoPage path="/modal" title="Back to the game - Wordle Unlimited Party" eyebrow="Wordle Unlimited Party"
+    description="The game is one tap away. Use Play now to start a puzzle or join a party." sections={[]} noIndex />;
 }
-
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 20,
-  },
-  link: {
-    marginTop: 15,
-    paddingVertical: 15,
-  },
-});

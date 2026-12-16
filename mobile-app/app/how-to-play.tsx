@@ -5,26 +5,13 @@ export default function HowToPlayPage() {
     <SeoInfoPage
       path="/how-to-play"
       title="How to Play Wordle Unlimited Party"
-      eyebrow="Guide"
-      description="Learn how to play Wordle Unlimited Party, read color clues, use hints, and play solo or multiplayer word games online."
+      eyebrow="The guide"
+      description="Learn the clues, choose what to play, and make your next guess count."
       sections={[
-        {
-          title: 'Basic Rules',
-          body: 'Guess the hidden five-letter word before you run out of guesses. Every submitted word gives color feedback that helps narrow the answer.',
-          items: ['Green means the letter is correct and in the right position.', 'Yellow means the letter is in the answer but in another position.', 'Dark means the letter is not in the answer.'],
-        },
-        {
-          title: 'Solo Mode',
-          body: 'Solo mode is a clean unlimited Wordle experience. Choose a difficulty, type guesses with your keyboard, and keep improving your streak.',
-        },
-        {
-          title: 'Party Mode',
-          body: 'Party mode lets friends join with a room code or invite link and play on a shared board or on their own boards.',
-        },
-        {
-          title: 'Hints and Meanings',
-          body: 'Hints are limited so the game still feels fair. After a puzzle ends, the app shows the answer meaning so you can learn new words.',
-        },
+        { title: "Start with five letters", body: "Enter a valid five-letter word, then submit it. Each tile shows what you learned. A correct letter can still be in the wrong position." },
+        { title: "Use the clues", body: "Use green letters in the same positions and try yellow letters elsewhere. With repeated letters, the clues also reflect how many copies are in the answer." },
+        { title: "Choose your mode", body: "Start a solo puzzle, try the daily word, or share a room code with friends. In a party room you can solve together on a shared board or play individual boards." },
+        { title: "Learn from the answer", body: "Try a hint if you get stuck. After the puzzle, check the answer and its meaning. Higher difficulties restrict guesses or give you fewer tries." },
       ]}
     />
   );

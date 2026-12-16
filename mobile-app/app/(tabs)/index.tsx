@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
   Platform,
+  Pressable,
   SafeAreaView,
   ScrollView,
   Share,
@@ -18,10 +19,12 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { Keyboard } from '@/components/Keyboard';
+import { GAME_TONES, GameButton, GameSheet, GameTag, gameStyles, GameplayTone } from '@/components/GameplayUI';
 import { PlayLobby } from '@/components/PlayLobby';
+import { PanelAction, PanelChoice, PanelSection, WordlePanel, type PanelPalette } from '@/components/WordlePanel';
 import { VoiceControls } from '@/components/VoiceControls';
 import { WordGrid } from '@/components/WordGrid';
-import { AchievementProgress, ActiveBoard, AnswerInfo, ChatMessage, FriendPlayer, HintState, LeaderboardEntry, LeaderboardResponse, PublicPlayer, PublicProfile, PublicStatsScope, useGameState } from '@/store/GameState';
+import { AchievementProgress, ActiveBoard, ChatMessage, FriendPlayer, LeaderboardEntry, LeaderboardResponse, PublicPlayer, PublicProfile, PublicStatsScope, useGameState } from '@/store/GameState';
 import { trackEvent } from '@/utils/analytics';
 
 const DIFF_META: Record<string, { color: string; label: string; desc: string; guesses: string; mark: string }> = {
@@ -60,17 +63,16 @@ const EMOJI_GROUPS = [
   ['👑', '🧠', '🎮', '🎲', '💬', '☕', '🌙', '🌈'],
 ];
 const QUICK_CHATS = ['Nice guess', 'Try vowels', 'I have an idea', 'Go for it', 'One more', 'Share board?'];
-const API_URL = process.env.EXPO_PUBLIC_API_URL || 'http://127.0.0.1:8000';
 
 const PALETTES = {
   dark: {
-    bg: '#0B0F16', surface: '#111827', panel: '#151C27', input: '#151C27', border: '#283447',
-    text: '#F8FAFC', muted: '#9CA3AF', subtle: '#D1D5DB', accent: '#16C75A', blue: '#60A5FA',
+    bg: '#0D1915', surface: '#162A21', panel: '#11231B', input: '#0E1E17', border: '#2F4D3F',
+    text: '#F2FFF6', muted: '#B4CABC', subtle: '#D5E7DC', accent: '#9BF0B0', blue: '#91C3FF',
     purple: '#8B5CF6', danger: '#EF4444', warning: '#FACC15', overlay: 'rgba(0,0,0,0.68)',
   },
   light: {
-    bg: '#F4F7FB', surface: '#FFFFFF', panel: '#FFFFFF', input: '#F8FAFC', border: '#D6DEE9',
-    text: '#111827', muted: '#64748B', subtle: '#334155', accent: '#16A34A', blue: '#2563EB',
+    bg: '#F2F8F3', surface: '#E8F3EA', panel: '#FFFFFF', input: '#F6FBF7', border: '#C6DACC',
+    text: '#14271B', muted: '#465F50', subtle: '#304A3A', accent: '#226B44', blue: '#245BB1',
     purple: '#7C3AED', danger: '#DC2626', warning: '#D97706', overlay: 'rgba(15,23,42,0.26)',
   },
 } as const;
@@ -125,6 +127,11 @@ export default function GameScreen() {
   const [leaderboardPeriod, setLeaderboardPeriod] = useState<LeaderboardPeriod>('weekly');
   const [leaderboardData, setLeaderboardData] = useState<LeaderboardResponse | null>(null);
   const [leaderboardLoading, setLeaderboardLoading] = useState(false);
+  const ranksRequest = useRef(0);
+  const [friendsLoading, setFriendsLoading] = useState(false);
+  const [friendsFailed, setFriendsFailed] = useState(false);
+  const [usernameSaving, setUsernameSaving] = useState(false);
+  const [profileNext, setProfileNext] = useState<'friends' | 'leaderboard' | null>(null);
   const [publicProfileModal, setPublicProfileModal] = useState(false);
   const [publicProfile, setPublicProfile] = useState<PublicProfile | null>(null);
   const [publicProfileLoading, setPublicProfileLoading] = useState(false);
@@ -143,6 +150,14 @@ export default function GameScreen() {
   const [gridSize, setGridSize] = useState({ width: 0, height: 0 });
   const [joinCode, setJoinCode] = useState('');
   const [gameRequest, setGameRequest] = useState<'solo' | 'daily' | null>(null);
+  const [partyEntry, setPartyEntry] = useState<'create' | 'join'>('create');
+  const [inviteJoining, setInviteJoining] = useState(false);
+  const [challengeStarting, setChallengeStarting] = useState(false);
+  const [hintPending, setHintPending] = useState(false);
+  const [resultPending, setResultPending] = useState(false);
+  const [gameTransitionError, setGameTransitionError] = useState('');
+  const [startNotice, setStartNotice] = useState('');
+  const chatScrollRef = useRef<ScrollView>(null);
   const [partyRequest, setPartyRequest] = useState<'create' | 'join' | null>(null);
   const [inviteFeedback, setInviteFeedback] = useState('');
   const [chatInput, setChatInput] = useState('');
@@ -151,6 +166,7 @@ export default function GameScreen() {
   const [statsTab, setStatsTab] = useState<StatsTab>('overall');
   const [showResultOverlay, setShowResultOverlay] = useState(false);
   const palette = PALETTES[settings.theme];
+  const gameTone = GAME_TONES[settings.theme];
   const themed = useMemo(() => createThemeStyles(palette), [palette]);
   const latestChat = chatMessages[chatMessages.length - 1];
   const hasUnreadChat = !!latestChat && latestChat.message_id !== seenChatId;
@@ -193,6 +209,7 @@ export default function GameScreen() {
     const roomParam = new URLSearchParams(window.location.search).get('room');
     if (!roomParam) return;
     setJoinCode(roomParam.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6));
+    setPartyEntry('join');
     if (!roomId) {
       setSelectedMode('party');
       setView('party');
@@ -232,6 +249,7 @@ export default function GameScreen() {
   useEffect(() => {
     if (!friendsModal || friendSearch.trim().length < 2) {
       setFriendResults([]);
+      setFriendSearching(false);
       return;
     }
     let cancelled = false;
@@ -257,6 +275,7 @@ export default function GameScreen() {
     if (Platform.OS !== 'web') return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if ((view !== 'solo' && !(view === 'party' && roomId)) || gameStatus !== 'playing') return;
+      if (chatModal || hintModal || roomModal || diffModal || settingsModal || helpModal || friendsModal || leaderboardModal || showResultOverlay || challengeSetupOpen) return;
       if (event.isComposing || event.defaultPrevented || !sessionId) return;
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
@@ -279,7 +298,7 @@ export default function GameScreen() {
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [view, roomId, sessionId, gameStatus, settings.sound, settings.vibration, addLetter, removeLetter, submitGuess]);
+  }, [view, roomId, sessionId, gameStatus, settings.sound, settings.vibration, addLetter, removeLetter, submitGuess, chatModal, hintModal, roomModal, diffModal, settingsModal, helpModal, friendsModal, leaderboardModal, showResultOverlay, challengeSetupOpen]);
 
   const activeMeta = DIFF_META[difficulty] ?? DIFF_META.easy;
   const shareFromMe = shareRequest?.from_player_id === playerId;
@@ -294,39 +313,16 @@ export default function GameScreen() {
     await AsyncStorage.setItem(RECENT_ROOMS_KEY, JSON.stringify(merged));
   };
 
-  const removeRecentRoom = async (staleRoomId: string) => {
-    const merged = recentRooms.filter(room => room.roomId !== staleRoomId);
-    setRecentRooms(merged);
-    await AsyncStorage.setItem(RECENT_ROOMS_KEY, JSON.stringify(merged));
-  };
-
   const updateSetting = async <K extends keyof AppSettings>(key: K, value: AppSettings[K]) => {
     const next = { ...settings, [key]: value };
     setSettings(next);
     await AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
   };
 
-  const checkRoomLive = async (code: string) => {
-    const normalized = code.trim().toUpperCase();
-    if (!normalized) return false;
-    try {
-      const res = await fetch(`${API_URL}/rooms/${normalized}`);
-      if (res.status === 404) return false;
-      return res.ok;
-    } catch {
-      return false;
-    }
-  };
-
-  const chooseRecentRoom = async (recent: RecentRoom) => {
+  const chooseRecentRoom = (recent: RecentRoom) => {
     setRecentWarning('');
-    const live = await checkRoomLive(recent.roomId);
-    if (!live) {
-      await removeRecentRoom(recent.roomId);
-      setRecentWarning('This room is not live right now. Join another room.');
-      return;
-    }
     setJoinCode(recent.roomId);
+    setPartyEntry('join');
   };
 
   const sendChat = async (text: string) => {
@@ -341,8 +337,10 @@ export default function GameScreen() {
 
   const refreshLeaderboard = async (scope: LeaderboardTab = leaderboardTab, period: LeaderboardPeriod = leaderboardPeriod) => {
     if (scope === 'rules') return;
+    const request = ++ranksRequest.current;
     setLeaderboardLoading(true);
     const data = await fetchLeaderboard(scope, period);
+    if (request !== ranksRequest.current) return;
     setLeaderboardData(data);
     setLeaderboardLoading(false);
   };
@@ -382,36 +380,74 @@ export default function GameScreen() {
   const isFriend = (userId?: string) => !!userId && !!friendsState?.friends.some(friend => friend.user_id === userId);
   const hasOutgoingFriendRequest = (userId?: string) => !!userId && !!friendsState?.outgoing_requests.some(request => request.to_player?.user_id === userId);
 
-  const saveLeaderboardProfile = async () => {
-    const username = usernameInput.trim();
-    if (!username) {
-      setUsernameStatus('Choose a username first.');
-      return;
-    }
-    const check = await checkUsername(username);
-    if (!check.valid || !check.available) {
-      setUsernameStatus(check.message || 'That username is not available.');
-      return;
-    }
-    const saved = await registerLeaderboardProfile(username, selectedEmoji);
-    if (saved) {
-      setRoomName(username.toLowerCase());
-      setProfileModal(false);
-      setUsernameStatus('');
+  const loadFriendsPanel = async () => {
+    setFriendsLoading(true);
+    setFriendsFailed(false);
+    try {
+      const loaded = await fetchFriends();
+      if (!loaded) setFriendsFailed(true);
+    } finally {
+      setFriendsLoading(false);
     }
   };
 
-  const ensureLeaderboardProfile = () => {
+  const closeProfile = () => {
+    setProfileModal(false);
+    if (profileNext === 'leaderboard') setLeaderboardModal(true);
+    setProfileNext(null);
+  };
+
+  const saveLeaderboardProfile = async () => {
+    if (usernameSaving) return;
+    const username = usernameInput.trim();
+    if (username.length < 3) {
+      setUsernameStatus('Use at least three letters, numbers, or underscores.');
+      return;
+    }
+    setUsernameSaving(true);
+    setUsernameStatus('');
+    const check = await checkUsername(username);
+    if (!check.valid || !check.available) {
+      setUsernameStatus(check.message || 'That username is not available.');
+      setUsernameSaving(false);
+      return;
+    }
+    const saved = await registerLeaderboardProfile(username, selectedEmoji);
+    setUsernameSaving(false);
+    if (!saved) {
+      setUsernameStatus('Could not save your username. Please try again.');
+      return;
+    }
+    setRoomName(username.toLowerCase());
+    setProfileModal(false);
+  };
+
+  const ensureLeaderboardProfile = (next: 'friends' | 'leaderboard' | null = null) => {
     if (leaderboardProfile) return true;
+    setProfileNext(next);
+    setUsernameStatus('');
     setUsernameInput(roomName.trim().replace(/\s+/g, '_').toLowerCase());
     setProfileModal(true);
     return false;
   };
 
+  useEffect(() => {
+    if (!leaderboardProfile || !profileNext || profileModal) return;
+    const target = profileNext;
+    setProfileNext(null);
+    if (target === 'friends') {
+      setFriendsModal(true);
+      void loadFriendsPanel();
+    } else {
+      setLeaderboardModal(true);
+      void refreshLeaderboard(leaderboardTab, leaderboardPeriod);
+    }
+  }, [leaderboardProfile, profileNext, profileModal]);
+
   const openFriends = async () => {
-    if (!leaderboardProfile && !ensureLeaderboardProfile()) return;
+    if (!leaderboardProfile && !ensureLeaderboardProfile('friends')) return;
     setFriendsModal(true);
-    await fetchFriends();
+    await loadFriendsPanel();
   };
 
   function playFeedback(kind: 'key' | 'delete' | 'submit' | 'win', vibrate = true) {
@@ -504,9 +540,10 @@ export default function GameScreen() {
 
   const chooseMode = (mode: PlayMode) => {
     trackEvent('Mode Selected', { mode });
+    setStartNotice('');
     setSelectedMode(mode);
     if (mode === 'solo') setView('difficulty');
-    else setView('party');
+    else { setPartyEntry(joinCode ? 'join' : 'create'); setView('party'); }
   };
 
   const chooseDailyMode = async () => {
@@ -514,8 +551,13 @@ export default function GameScreen() {
     trackEvent('Mode Selected', { mode: 'daily' });
     if (roomId) leaveRoom();
     setGameRequest('daily');
+    setStartNotice('');
     try {
-      await startDailyGame();
+      const status = await startDailyGame();
+      if (status !== 'started') {
+        setStartNotice(status === 'played' ? 'You’ve played today’s word. Come back tomorrow or play unlimited.' : 'The daily word couldn’t load. Check your connection and retry.');
+        return;
+      }
       setSelectedMode('solo');
       setView('solo');
     } finally {
@@ -523,18 +565,15 @@ export default function GameScreen() {
     }
   };
 
-  const startSelectedDifficulty = async (nextDifficulty = difficulty) => {
+  const startSelectedDifficulty = async (nextDifficulty = settings.defaultDifficulty) => {
     if (gameRequest) return;
     setGameRequest('solo');
+    setStartNotice('');
     try {
-      if (selectedMode === 'solo') {
-        if (roomId) leaveRoom();
-        await startGame(nextDifficulty);
-        setView('solo');
-        return;
-      }
-      await startGame(nextDifficulty);
-      setView('party');
+      if (selectedMode === 'solo' && roomId) leaveRoom();
+      const started = await startGame(DIFF_META[nextDifficulty] ? nextDifficulty : 'easy');
+      if (started) setView(selectedMode === 'solo' ? 'solo' : 'party');
+      else setStartNotice('The puzzle couldn’t load. Check your connection and retry.');
     } finally {
       setGameRequest(null);
     }
@@ -552,7 +591,7 @@ export default function GameScreen() {
     setInviteFeedback('');
     setPartyRequest('create');
     try {
-      const created = await createRoom(difficulty, displayName, leaderboardProfile?.emoji || selectedEmoji);
+      const created = await createRoom(DIFF_META[settings.defaultDifficulty] ? settings.defaultDifficulty : 'easy', displayName, leaderboardProfile?.emoji || selectedEmoji);
       if (created) setView('roomCreated');
       else setRecentWarning('Could not create a party. Check your connection and try again.');
     } finally {
@@ -590,15 +629,20 @@ export default function GameScreen() {
   };
 
   const acceptPartyInvite = async (inviteId: string, inviteRoomId: string) => {
-    if (!leaderboardProfile) return;
-    const accepted = await respondPartyInvite(inviteId, true);
-    if (!accepted) return;
-    const joined = await joinRoom(inviteRoomId, leaderboardProfile.username, leaderboardProfile.emoji || selectedEmoji);
-    if (joined) {
-      setSelectedMode('party');
-      switchBoard('shared');
-      setView('party');
-      setFriendsModal(false);
+    if (!leaderboardProfile || inviteJoining) return;
+    setInviteJoining(true);
+    try {
+      const accepted = await respondPartyInvite(inviteId, true);
+      if (!accepted) return;
+      const joined = await joinRoom(inviteRoomId, leaderboardProfile.username, leaderboardProfile.emoji || selectedEmoji);
+      if (joined) {
+        setSelectedMode('party');
+        switchBoard('shared');
+        setView('party');
+        setFriendsModal(false);
+      }
+    } finally {
+      setInviteJoining(false);
     }
   };
 
@@ -620,15 +664,23 @@ export default function GameScreen() {
 
   const startWordMasterChallenge = async () => {
     const cleanWord = challengeWord.trim().toUpperCase();
-    if (cleanWord.length !== 5 || !/^[A-Z]+$/.test(cleanWord)) {
+    if (challengeStarting) return;
+    if (!/^[A-Z]{5}$/.test(cleanWord)) {
       setChallengeError('Enter a valid five-letter word.');
       return;
     }
-    const started = await createWordChallenge(cleanWord);
-    if (started) {
-      setChallengeSetupOpen(false);
-      setChallengeWord('');
-      setChallengeError('');
+    setChallengeStarting(true);
+    try {
+      const started = await createWordChallenge(cleanWord);
+      if (started) {
+        setChallengeSetupOpen(false);
+        setChallengeWord('');
+        setChallengeError('');
+      } else {
+        setChallengeError('Could not start. Check that the word is valid and a friend is in the room.');
+      }
+    } finally {
+      setChallengeStarting(false);
     }
   };
 
@@ -681,22 +733,54 @@ export default function GameScreen() {
     </View>
   );
 
-  const renderTopBar = (title: string, subtitle?: string, roomActions = false) => (
-    <View style={styles.topBar}>
-      <TouchableOpacity style={[styles.smallIconBtn, themed.iconBtn]} onPress={goBack} accessibilityRole="button" accessibilityLabel="Go back">
-        <Text style={[styles.smallIconText, themed.titleText]}>{'‹'}</Text>
-      </TouchableOpacity>
-      <View style={styles.topTitleWrap}>
-        <Text style={[styles.topTitle, themed.titleText]}>{title}</Text>
-        {!!subtitle && <Text style={[styles.topSubtitle, themed.mutedText]}>{subtitle}</Text>}
+  const renderTopBar = (title: string, subtitle?: string, roomActions = false) => {
+    const playing = view === 'solo' || (view === 'party' && !!roomId);
+    const tool = (label: string, glyph: string, onPress: () => void) => (
+      <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress}
+        style={[gameStyles.tool, { backgroundColor: gameTone.panel, borderColor: gameTone.border }]}>
+        <Text style={[gameStyles.toolText, { color: gameTone.ink }]}>{glyph}</Text>
+      </Pressable>
+    );
+    return (
+      <View style={gameStyles.headRow}>
+        {tool(roomActions ? 'Leave room' : 'Go back', '‹', roomActions ? () => setRoomModal(true) : goBack)}
+        <View style={gameStyles.flex}>
+          <Text accessibilityRole="header" numberOfLines={1} style={[gameStyles.title, { color: gameTone.ink }]}>{title}</Text>
+          {!!subtitle && <Text numberOfLines={1} style={[gameStyles.small, { color: gameTone.muted }]}>{subtitle}</Text>}
+        </View>
+        <View style={gameStyles.headerControls}>
+          {roomActions && tool('Room details', 'ⓘ', () => { setInviteFeedback(''); setRoomModal(true); })}
+          {playing && !dailyDate && tool('Difficulty', activeMeta.mark, () => setDiffModal(true))}
+          {isWide && playing && tool('Leaderboard', '🏆', () => openLeaderboard('overall'))}
+          {tool('How to play', '?', () => setHelpModal(true))}
+          {tool('Settings', '⋯', () => { trackEvent('Settings Opened'); setSettingsModal(true); })}
+        </View>
       </View>
-      <View style={styles.topActions}>
-        {roomId && roomActions && <TouchableOpacity style={[styles.smallIconBtn, themed.iconBtn]} onPress={() => setRoomModal(true)} accessibilityRole="button" accessibilityLabel="Room details"><IconMark name="info" color={palette.text} /></TouchableOpacity>}
-        <TouchableOpacity style={[styles.smallIconBtn, themed.iconBtn]} onPress={() => openLeaderboard('overall')} accessibilityRole="button" accessibilityLabel="Leaderboard"><Text style={[styles.smallIconText, { color: '#FACC15' }]}>🏆</Text></TouchableOpacity>
-        <TouchableOpacity style={[styles.smallIconBtn, themed.iconBtn]} onPress={openFriends} accessibilityRole="button" accessibilityLabel="Friends"><Text style={[styles.smallIconText, { color: '#60A5FA' }]}>F</Text></TouchableOpacity>
-        <TouchableOpacity style={[styles.smallIconBtn, themed.iconBtn]} onPress={() => setDiffModal(true)} accessibilityRole="button" accessibilityLabel="Difficulty"><Text style={[styles.smallIconText, { color: activeMeta.color }]}>{activeMeta.mark}</Text></TouchableOpacity>
-        <TouchableOpacity style={[styles.smallIconBtn, themed.iconBtn]} onPress={() => { trackEvent('Settings Opened'); setSettingsModal(true); }} accessibilityRole="button" accessibilityLabel="Settings"><IconMark name="dots" color={palette.text} /></TouchableOpacity>
-      </View>
+    );
+  };
+
+  const renderDifficultyOptions = (onPick: (key: string) => void, inGame = false) => (
+    <View style={gameStyles.stack}>
+      {Object.entries(DIFF_META).map(([key, meta]) => {
+        const isDefault = key === settings.defaultDifficulty;
+        const current = inGame && key === difficulty;
+        return (
+          <Pressable key={key} disabled={!!gameRequest} accessibilityRole="button" accessibilityState={{ disabled: !!gameRequest, selected: current }}
+            accessibilityLabel={`${meta.label}, ${meta.guesses}${current ? ', current' : isDefault ? ', default' : ''}`}
+            onPress={() => onPick(key)}
+            style={[gameStyles.option, { backgroundColor: current ? gameTone.softMint : gameTone.panel, borderColor: current ? gameTone.mint : gameTone.border }, !!gameRequest && gameStyles.dimmed]}>
+            <View style={[gameStyles.optionMark, { backgroundColor: gameTone.secondary }]}>
+              <Text style={[gameStyles.optionMarkText, { color: gameTone.ink }]}>{meta.mark}</Text>
+            </View>
+            <View style={gameStyles.flex}>
+              <Text style={[gameStyles.title, { color: gameTone.ink }]}>{meta.label}</Text>
+              <Text style={[gameStyles.small, { color: gameTone.muted }]}>{meta.desc} · {meta.guesses}</Text>
+            </View>
+            {current || isDefault ? <GameTag tone={gameTone}>{current ? 'Current' : 'Default'}</GameTag> :
+              <Text style={[gameStyles.toolText, { color: gameTone.muted }]}>›</Text>}
+          </Pressable>
+        );
+      })}
     </View>
   );
 
@@ -704,35 +788,21 @@ export default function GameScreen() {
     if (!roomId) return null;
     const canShare = activeBoard === 'individual' && gameStatus === 'playing';
     return (
-      <View style={styles.partyActionArea}>
-        <View style={[styles.partyActionStrip, themed.panel]}>
-          {livekit?.configured && <View style={styles.partyVoiceWrap}><VoiceControls livekit={livekit} compact enabled={settings.voiceChat} /></View>}
-          <TouchableOpacity style={[styles.actionIconBtn, themed.iconBtn]} onPress={() => setChatModal(true)} accessibilityRole="button" accessibilityLabel="Room chat">
-            <IconMark name="chat" color={palette.text} />
-            {hasUnreadChat && <View style={styles.chatBadge}><Text style={styles.chatBadgeText}>{Math.min(chatMessages.length, 9)}</Text></View>}
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.challengeAction, themed.iconBtn]}
-            onPress={() => {
-              setChallengeSetupOpen(true);
-              if (wordChallenge) switchBoard('challenge');
-            }}
-          >
-            <Text style={styles.challengeActionText}>Master</Text>
-          </TouchableOpacity>
-          {canShare && (
-            <TouchableOpacity style={[styles.shareBoardAction, themed.blueAction]} onPress={requestShareBoard}>
-              <IconMark name="share" color="#fff" />
-              <Text style={styles.shareBoardText}>Share</Text>
-            </TouchableOpacity>
-          )}
+      <View style={gameStyles.stack}>
+        <View style={gameStyles.row}>
+          <GameButton tone={gameTone} flexible onPress={() => setChatModal(true)}>{hasUnreadChat ? 'Chat · unread' : 'Chat'}</GameButton>
+          <GameButton tone={gameTone} flexible onPress={() => {
+            setChallengeError('');
+            setChallengeSetupOpen(true);
+            if (wordChallenge) switchBoard('challenge');
+          }}>Word Master</GameButton>
+          {canShare && <GameButton tone={gameTone} flexible onPress={requestShareBoard}>Share board</GameButton>}
+          {livekit?.configured && <VoiceControls livekit={livekit} compact enabled={settings.voiceChat} />}
         </View>
         {!!latestChat && chatPopupVisible && (
-          <TouchableOpacity style={[styles.chatPreviewPopup, themed.card]} onPress={() => setChatModal(true)} activeOpacity={0.86}>
-              <Text style={[styles.chatPreviewText, themed.bodyText]} numberOfLines={1} ellipsizeMode="tail">
-                {(latestChat.player_emoji || '🙂')} {latestChat.player_name}: {latestChat.text}
-              </Text>
-          </TouchableOpacity>
+          <Pressable accessibilityRole="button" accessibilityLabel="Open latest room message" style={[gameStyles.option, { minHeight: 39, backgroundColor: gameTone.secondary, borderColor: gameTone.border }]} onPress={() => setChatModal(true)}>
+            <Text style={[gameStyles.small, { color: gameTone.ink }]} numberOfLines={1}>{latestChat.player_name}: {latestChat.text}</Text>
+          </Pressable>
         )}
       </View>
     );
@@ -763,33 +833,52 @@ export default function GameScreen() {
   };
 
   const renderChallengeWordPrompt = () => (
-    <View style={[styles.challengeSetupCard, themed.panel]}>
-      <Text style={[styles.challengeSetupTitle, themed.titleText]}>Choose the word</Text>
-      <Text style={[styles.challengeSetupText, themed.mutedText]}>
-        {wordChallenge ? `${wordChallenge.chooser_name} chose for you. Choose one back.` : 'Friends will guess this word on their own boards.'}
+    <View style={[gameStyles.hero, { width: '100%', maxWidth: 460, backgroundColor: gameTone.panel, borderColor: gameTone.border }]}>
+      <Text style={[gameStyles.eyebrow, { color: gameTone.muted }]}>Party challenge</Text>
+      <Text accessibilityRole="header" style={[gameStyles.title, { color: gameTone.ink }]}>Be the Word Master</Text>
+      <Text style={[gameStyles.body, { color: gameTone.muted }]}>
+        {wordChallenge ? `${wordChallenge.chooser_name} picked a word for you. Choose a five-letter word for them.` : 'Pick a five-letter word for your friends. They race to solve it on their own boards.'}
       </Text>
       <TextInput
         value={challengeWord}
-        onChangeText={(text) => {
-          setChallengeWord(text.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 5));
-          setChallengeError('');
-        }}
-        maxLength={5}
-        autoCapitalize="characters"
-        autoCorrect={false}
-        placeholder="CRANE"
-        placeholderTextColor="#64748B"
-        style={styles.challengeInput}
+        onChangeText={(text) => { setChallengeWord(text.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 5)); setChallengeError(''); }}
+        maxLength={5} accessibilityLabel="Your five-letter challenge word" autoCapitalize="characters" autoCorrect={false}
+        placeholder="CRANE" placeholderTextColor={gameTone.muted} secureTextEntry
+        returnKeyType="go" onSubmitEditing={() => { void startWordMasterChallenge(); }}
+        style={[gameStyles.formField, gameStyles.codeInput, { flex: 0, backgroundColor: gameTone.secondary, color: gameTone.ink, borderColor: gameTone.border }]}
       />
-      {!!challengeError && <Text style={styles.fieldError}>{challengeError}</Text>}
-      <TouchableOpacity style={[styles.primaryBtn, styles.challengeStartBtn, challengeWord.length !== 5 && styles.disabledBtn]} disabled={challengeWord.length !== 5} onPress={startWordMasterChallenge}>
-        <Text style={styles.primaryText}>Start</Text>
-      </TouchableOpacity>
+      {!!challengeError && <Text accessibilityRole="alert" style={[gameStyles.small, { color: gameTone.danger }]}>{challengeError}</Text>}
+      <View style={gameStyles.row}>
+        <GameButton tone={gameTone} flexible onPress={() => { setChallengeSetupOpen(false); setChallengeError(''); if (!wordChallenge) switchBoard('shared'); }}>Cancel</GameButton>
+        <GameButton tone={gameTone} flexible kind="primary" disabled={challengeStarting || challengeWord.length !== 5} busy={challengeStarting} onPress={startWordMasterChallenge}>{challengeStarting ? 'Starting…' : 'Start challenge'}</GameButton>
+      </View>
     </View>
   );
 
+  const revealHint = async () => {
+    if (hintPending || hintsUsed >= 2) return;
+    setHintPending(true);
+    try { await getHint(hintsUsed + 1); }
+    finally { setHintPending(false); }
+  };
+
+  const nextPuzzle = async (mode: 'solo' | 'shared' | 'individual') => {
+    if (resultPending) return;
+    setResultPending(true);
+    setGameTransitionError('');
+    try {
+      if (mode === 'shared') await createSharedGame();
+      else if (mode === 'individual') await createIndividualGame();
+      else if (!await startGame(dailyDate ? settings.defaultDifficulty : difficulty)) setGameTransitionError('Could not start a new puzzle. Try again.');
+    } catch {
+      setGameTransitionError('Could not start a new puzzle. Try again.');
+    } finally {
+      setResultPending(false);
+    }
+  };
+
   const renderBoard = () => (
-    <View style={styles.boardShell}>
+    <View style={gameStyles.gameSurface}>
       <View style={styles.toastSlot} accessibilityLiveRegion="polite">{toast ? <ToastBanner message={toast.message} type={toast.type} /> : null}</View>
       {roomId && challengeSetupOpen && (!wordChallenge || (roomPlayers.length === 2 && wordChallenge.chooser_player_id !== playerId)) ? (
         <View style={styles.challengeCenter}>{renderChallengeWordPrompt()}</View>
@@ -815,39 +904,43 @@ export default function GameScreen() {
         </View>
       ) : (
         <>
-      {gameStatus === 'playing' && (
-        <View style={styles.hintBar}>
-          <Text style={[styles.attemptLabel, themed.mutedText]}>
-            Guess {Math.min(guesses.length + 1, maxGuesses)} of {maxGuesses}
-          </Text>
-          <TouchableOpacity
-            style={[styles.hintButton, hintsUsed >= 2 && styles.hintButtonDisabled]}
-            onPress={() => getHint(hintsUsed + 1)}
-            accessibilityRole="button"
-            disabled={hintsUsed >= 2}
-          >
-            <Text style={styles.hintButtonText}>Hint {Math.min(hintsUsed + 1, 2)}/2</Text>
-          </TouchableOpacity>
-          {hints.length > 0 && (
-            <TouchableOpacity style={styles.hintTrayButton} onPress={() => setHintModal(true)} activeOpacity={0.86}>
-              {hints.map((hint) => <HintPreview key={`${hint.level}-${hint.text}`} hint={hint} compact />)}
-            </TouchableOpacity>
-          )}
+      {gameStatus === 'playing' ? (
+        <View style={gameStyles.statusRow}>
+          <View style={gameStyles.stack}>
+            <Text style={[gameStyles.statusText, { color: gameTone.ink }]}>Guess {Math.min(guesses.length + 1, maxGuesses)} of {maxGuesses}</Text>
+            <View aria-hidden style={gameStyles.progress}>
+              {Array.from({ length: maxGuesses }, (_, i) => (
+                <View key={i} style={[gameStyles.progressDot, { backgroundColor: i < guesses.length ? gameTone.mint : gameTone.border }]} />
+              ))}
+            </View>
+          </View>
+          <View style={gameStyles.row}>
+            {!!hints.length && <Pressable accessibilityRole="button" onPress={() => setHintModal(true)} style={[gameStyles.tool, { borderColor: gameTone.border, backgroundColor: gameTone.secondary }]}><Text style={[gameStyles.statusText, { color: gameTone.ink }]}>Clues ({hints.length})</Text></Pressable>}
+            <Pressable accessibilityRole="button" accessibilityState={{ disabled: hintPending || hintsUsed >= 2, busy: hintPending }}
+              disabled={hintPending || hintsUsed >= 2} onPress={revealHint}
+              style={[gameStyles.tool, { borderColor: gameTone.border, backgroundColor: gameTone.softWarn }, (hintPending || hintsUsed >= 2) && gameStyles.dimmed]}>
+              <Text style={[gameStyles.statusText, { color: gameTone.warn }]}>{hintPending ? 'Revealing…' : hintsUsed < 2 ? `Reveal hint · ${2 - hintsUsed} left` : 'No hints left'}</Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : (
+        <View style={gameStyles.statusRow}>
+          <Text style={[gameStyles.statusText, { color: gameTone.ink }]}>{gameStatus === 'won' ? 'Puzzle solved' : 'Puzzle complete'}</Text>
+          <GameButton tone={gameTone} onPress={() => setShowResultOverlay(true)}>View result</GameButton>
         </View>
       )}
       {roomId && (
-        <View style={styles.segment}>
-          <TouchableOpacity style={[styles.segmentBtn, activeBoard === 'shared' && styles.segmentActive]} onPress={() => switchBoard('shared')} accessibilityRole="button" accessibilityState={{ selected: activeBoard === 'shared' }}>
-            <Text style={[styles.segmentText, activeBoard === 'shared' && styles.segmentTextActive]}>Shared Board</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={[styles.segmentBtn, activeBoard === 'individual' && styles.segmentActive]} onPress={() => switchBoard('individual')} accessibilityRole="button" accessibilityState={{ selected: activeBoard === 'individual' }}>
-            <Text style={[styles.segmentText, activeBoard === 'individual' && styles.segmentTextActive]}>Solo Board</Text>
-          </TouchableOpacity>
-          {!!wordChallenge && (
-            <TouchableOpacity style={[styles.segmentBtn, activeBoard === 'challenge' && styles.segmentActive]} onPress={() => switchBoard('challenge')}>
-              <Text style={[styles.segmentText, activeBoard === 'challenge' && styles.segmentTextActive]}>Word Master</Text>
-            </TouchableOpacity>
-          )}
+        <View style={[styles.segment, { backgroundColor: gameTone.panel, borderColor: gameTone.border }]}>
+          {([['shared', 'Together'], ['individual', 'My board'], ...(wordChallenge ? [['challenge', 'Word Master']] : [])] as [ActiveBoard, string][]).map(([board, label]) => {
+            const selected = activeBoard === board;
+            return (
+              <Pressable key={board} accessibilityRole="button" accessibilityState={{ selected }}
+                style={[styles.segmentBtn, { minHeight: 34, backgroundColor: selected ? gameTone.mint : gameTone.panel }]}
+                onPress={() => { setChallengeSetupOpen(false); switchBoard(board); }}>
+                <Text style={[gameStyles.statusText, { color: selected ? gameTone.mintInk : gameTone.muted }]}>{label}</Text>
+              </Pressable>
+            );
+          })}
         </View>
       )}
       {hasShareForMe && (
@@ -875,6 +968,7 @@ export default function GameScreen() {
         )}
         <View style={styles.challengeBoardRow}>
           <WordGrid
+            light={settings.theme === 'light'}
             guesses={guesses}
             results={results}
             currentGuess={currentGuess}
@@ -888,8 +982,8 @@ export default function GameScreen() {
           {activeBoard === 'challenge' && renderWordChallengeProgress()}
         </View>
       </View>
-      <Keyboard onKeyPress={handleLetterPress} onEnter={handleSubmitPress} onDelete={handleDeletePress} letterStates={letterStates} />
-      {roomId && <Text style={styles.typingLine}>{typingPlayerName ? `${typingPlayerName} is typing...` : activeBoard === 'challenge' ? 'Word Master board' : activeBoard === 'shared' ? 'Shared board ready' : 'Your private board'}</Text>}
+      {gameStatus === 'playing' && <Keyboard light={settings.theme === 'light'} onKeyPress={handleLetterPress} onEnter={handleSubmitPress} onDelete={handleDeletePress} letterStates={letterStates} />}
+      {roomId && <Text accessibilityLiveRegion="polite" style={[styles.typingLine, { color: gameTone.muted }]}>{typingPlayerName ? `${typingPlayerName} is typing...` : activeBoard === 'challenge' ? 'Word Master board' : activeBoard === 'shared' ? 'Shared board ready' : 'Your private board'}</Text>}
         </>
       )}
     </View>
@@ -912,8 +1006,10 @@ export default function GameScreen() {
 
         {view === 'mode' && (
           <ScrollView contentContainerStyle={[styles.homeScroll, !isWide && styles.homeScrollMobile]} showsVerticalScrollIndicator={false}>
+            {!!startNotice && <Text accessibilityLiveRegion="polite" style={[gameStyles.small, { backgroundColor: gameTone.softWarn, color: gameTone.warn, padding: 10, marginBottom: 7, alignSelf: 'center', borderRadius: 10 }]}>{startNotice}</Text>}
             <PlayLobby
               wide={isWide}
+              light={settings.theme === 'light'}
               dailyStreak={dailyStreak}
               dailyPending={gameRequest === 'daily'}
               onSolo={() => chooseMode('solo')}
@@ -928,211 +1024,182 @@ export default function GameScreen() {
         )}
 
         {view === 'difficulty' && (
-          <ScrollView contentContainerStyle={styles.scrollScreen} showsVerticalScrollIndicator={false}>
-            {renderTopBar('Select Difficulty', 'Choose your challenge')}
-            {gameRequest === 'solo' && <Text accessibilityLiveRegion="polite" style={[styles.boardLoadingText, themed.mutedText]}>Preparing your puzzle…</Text>}
-            <View style={styles.difficultyList}>
-              {Object.entries(DIFF_META).map(([key, meta]) => (
-                <TouchableOpacity key={key} disabled={!!gameRequest} accessibilityRole="button" accessibilityState={{ disabled: !!gameRequest }} style={[styles.diffCard, difficulty === key && { borderColor: meta.color }, !!gameRequest && styles.disabledBtn]} onPress={() => startSelectedDifficulty(key)}>
-                  <View style={[styles.diffBadge, { backgroundColor: meta.color }]}><Text style={styles.diffBadgeText}>{meta.mark}</Text></View>
-                  <View style={styles.diffTextWrap}>
-                    <Text style={styles.diffTitle}>{meta.label}</Text>
-                    <Text style={styles.diffDesc}>{meta.desc}</Text>
-                  </View>
-                  <Text style={styles.diffGuesses}>{meta.guesses}</Text>
-                </TouchableOpacity>
-              ))}
+          <ScrollView contentContainerStyle={gameStyles.flow} showsVerticalScrollIndicator={false}>
+            {renderTopBar('Solo play', 'Unlimited puzzles')}
+            <View style={[gameStyles.hero, { backgroundColor: gameTone.panel, borderColor: gameTone.border }]}>
+              <Text style={[gameStyles.eyebrow, { color: gameTone.muted }]}>Play at your pace</Text>
+              <Text accessibilityRole="header" style={[gameStyles.heading, { color: gameTone.ink }]}>Choose your challenge</Text>
+              <Text style={[gameStyles.body, { color: gameTone.muted }]}>Start with your default or try a stricter set of clues.</Text>
+              <GameButton tone={gameTone} kind="primary" onPress={() => startSelectedDifficulty()} disabled={!!gameRequest} busy={gameRequest === 'solo'}>
+                {gameRequest === 'solo' ? 'Preparing puzzle…' : `Play ${(DIFF_META[settings.defaultDifficulty] ?? DIFF_META.easy).label}`}
+              </GameButton>
             </View>
+            {!!startNotice && <Text accessibilityRole="alert" style={[gameStyles.small, { color: gameTone.danger }]}>{startNotice}</Text>}
+            {renderDifficultyOptions(key => { void startSelectedDifficulty(key); })}
           </ScrollView>
         )}
 
         {view === 'party' && !roomId && (
-          <ScrollView contentContainerStyle={styles.scrollScreen} showsVerticalScrollIndicator={false}>
-            {renderTopBar('Start a Party', 'Create or join a room')}
-            <Text style={[styles.inputLabel, themed.subtleText]}>Playing as</Text>
-            {leaderboardProfile ? (
-              <View style={[styles.profileDisplay, themed.panel]}>
-                <Text style={styles.profileDisplayEmoji}>{leaderboardProfile.emoji || selectedEmoji}</Text>
-                <View style={styles.socialInfo}>
-                  <Text style={[styles.socialName, themed.titleText]}>{leaderboardProfile.username}</Text>
-                  <Text style={[styles.socialMeta, themed.mutedText]}>Leaderboard username</Text>
-                </View>
+          <ScrollView style={gameStyles.flex} contentContainerStyle={gameStyles.flow} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+            {renderTopBar('Party lobby', 'Private rooms for friends')}
+            <View style={[gameStyles.hero, { backgroundColor: gameTone.panel, borderColor: gameTone.border }]}>
+              <Text style={[gameStyles.eyebrow, { color: gameTone.muted }]}>Play together</Text>
+              <Text accessibilityRole="header" style={[gameStyles.heading, { color: gameTone.ink }]}>Gather your group.</Text>
+              <Text style={[gameStyles.body, { color: gameTone.muted }]}>Solve together, race on individual boards, or choose a word for a friend.</Text>
+              <View style={gameStyles.row}>
+                {(['create', 'join'] as const).map(tab => (
+                  <Pressable key={tab} accessibilityRole="button" accessibilityState={{ selected: partyEntry === tab, disabled: !!partyRequest }} disabled={!!partyRequest}
+                    onPress={() => { setPartyEntry(tab); setRecentWarning(''); }}
+                    style={[gameStyles.button, gameStyles.flexButton, { backgroundColor: partyEntry === tab ? gameTone.mint : gameTone.secondary, borderColor: gameTone.border }]}>
+                    <Text style={[gameStyles.buttonText, { color: partyEntry === tab ? gameTone.mintInk : gameTone.ink }]}>{tab === 'create' ? 'Create a room' : 'Join by code'}</Text>
+                  </Pressable>
+                ))}
               </View>
-            ) : (
-              <TextInput
-                value={roomName}
-                onChangeText={(value) => { setRoomName(value); if (nameError) setNameError(''); }}
-                placeholder="Your player name"
-                accessibilityLabel="Player name"
-                placeholderTextColor="#64748B"
-                style={[styles.input, themed.input, nameError && styles.inputError]}
-                autoCorrect={false}
-              />
+            </View>
+            <View style={[gameStyles.hero, { backgroundColor: gameTone.panel, borderColor: gameTone.border }]}>
+              <Text style={[gameStyles.eyebrow, { color: gameTone.muted }]}>Your player</Text>
+              <View style={gameStyles.row}>
+                {leaderboardProfile ? (
+                  <View style={gameStyles.flex}><Text style={[gameStyles.title, { color: gameTone.ink }]}>{leaderboardProfile.emoji || selectedEmoji} {leaderboardProfile.username}</Text></View>
+                ) : (
+                  <>
+                    <TextInput value={roomName} onChangeText={value => { setRoomName(value); setNameError(''); }}
+                      placeholder="Your display name" accessibilityLabel="Player name" placeholderTextColor={gameTone.muted}
+                      autoCorrect={false} maxLength={32} style={[gameStyles.formField, gameStyles.flex, { backgroundColor: gameTone.secondary, borderColor: gameTone.border, color: gameTone.ink }]} />
+                    <GameButton tone={gameTone} onPress={() => setEmojiModal(true)}>{selectedEmoji} Emoji</GameButton>
+                  </>
+                )}
+              </View>
+              {!!nameError && <Text accessibilityRole="alert" style={[gameStyles.small, { color: gameTone.danger }]}>{nameError}</Text>}
+              {partyEntry === 'create' ? (
+                <>
+                  <Text style={[gameStyles.small, { color: gameTone.muted }]}>Room difficulty: {(DIFF_META[settings.defaultDifficulty] ?? DIFF_META.easy).label}. You can change it once the room opens.</Text>
+                  <GameButton tone={gameTone} kind="primary" disabled={!!partyRequest} busy={partyRequest === 'create'} onPress={createParty}>
+                    {partyRequest === 'create' ? 'Creating…' : 'Create party'}
+                  </GameButton>
+                </>
+              ) : (
+                <>
+                  <Text style={[gameStyles.small, { color: gameTone.muted }]}>Use the six-character code from your host.</Text>
+                  <View style={gameStyles.row}>
+                    <TextInput value={joinCode}
+                      onChangeText={value => { setJoinCode(value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6)); setRecentWarning(''); }}
+                      accessibilityLabel="Room code" returnKeyType="go" onSubmitEditing={() => { void joinParty(); }}
+                      placeholder="ABC123" placeholderTextColor={gameTone.muted} autoCapitalize="characters" autoCorrect={false}
+                      style={[gameStyles.formField, gameStyles.codeInput, { backgroundColor: gameTone.secondary, borderColor: gameTone.border, color: gameTone.ink }]} />
+                    <GameButton tone={gameTone} kind="primary" disabled={!!partyRequest} busy={partyRequest === 'join'} onPress={joinParty}>
+                      {partyRequest === 'join' ? 'Joining…' : 'Join room'}
+                    </GameButton>
+                  </View>
+                </>
+              )}
+              {!!recentWarning && <Text accessibilityRole="alert" style={[gameStyles.small, { color: gameTone.danger }]}>{recentWarning}</Text>}
+            </View>
+            {partyEntry === 'join' && !!recentRooms.length && (
+              <View style={gameStyles.stack}>
+                <Text accessibilityRole="header" style={[gameStyles.title, { color: gameTone.ink }]}>Recent rooms</Text>
+                {recentRooms.map(room => (
+                  <Pressable key={room.roomId} accessibilityRole="button" accessibilityLabel={`Use recent room ${room.roomId}`} style={[gameStyles.option, { backgroundColor: gameTone.panel, borderColor: gameTone.border }]} onPress={() => chooseRecentRoom(room)}>
+                    <Text style={[gameStyles.title, gameStyles.flex, { color: gameTone.ink }]}>{room.roomId}</Text>
+                    <Text style={[gameStyles.small, { color: gameTone.muted }]}>Use code ›</Text>
+                  </Pressable>
+                ))}
+              </View>
             )}
-            {!!nameError && <Text style={styles.fieldError}>{nameError}</Text>}
-            <Text style={[styles.inputLabel, themed.subtleText]}>Profile emoji</Text>
-            <TouchableOpacity style={[styles.emojiPickerButton, themed.panel]} onPress={() => setEmojiModal(true)}>
-              <Text style={styles.emojiPickerButtonText}>{selectedEmoji}</Text>
-              <Text style={[styles.emojiPickerLabel, themed.subtleText]}>Choose profile emoji</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              accessibilityRole="button"
-              accessibilityState={{ disabled: !!partyRequest, busy: partyRequest === 'create' }}
-              disabled={!!partyRequest}
-              style={[styles.primaryBtn, styles.createPartyBtn, !!partyRequest && styles.disabledBtn]}
-              onPress={createParty}
-            ><Text style={styles.primaryText}>{partyRequest === 'create' ? 'Creating…' : 'Create party'}</Text></TouchableOpacity>
-            <View style={styles.divider}><View style={styles.line} /><Text style={styles.dividerText}>or join a room</Text><View style={styles.line} /></View>
-            <Text style={[styles.inputLabel, themed.subtleText]}>Room code</Text>
-            <View style={styles.joinRow}>
-              <TextInput
-                value={joinCode}
-                onChangeText={value => { setJoinCode(value.toUpperCase().replace(/[^A-Z0-9]/g, '')); setRecentWarning(''); }}
-                accessibilityLabel="Room code"
-                returnKeyType="go"
-                onSubmitEditing={() => { void joinParty(); }}
-                placeholder="ABC123"
-                placeholderTextColor="#64748B"
-                style={[styles.input, styles.joinInput, themed.input]}
-                autoCapitalize="characters"
-                autoCorrect={false}
-                maxLength={6}
-              />
-              <TouchableOpacity
-                accessibilityRole="button"
-                accessibilityState={{ disabled: !!partyRequest, busy: partyRequest === 'join' }}
-                disabled={!!partyRequest}
-                style={[styles.joinBtn, !!partyRequest && styles.disabledBtn]}
-                onPress={joinParty}
-              ><Text style={styles.primaryText}>{partyRequest === 'join' ? 'Joining…' : 'Join'}</Text></TouchableOpacity>
-            </View>
-            {!!recentWarning && <Text accessibilityRole="alert" style={styles.fieldError}>{recentWarning}</Text>}
-            <View style={[styles.recentBox, themed.panel]}>
-              <Text style={[styles.recentTitle, themed.titleText]}>Recent rooms</Text>
-              {recentRooms.length === 0 ? (
-                <Text style={styles.recentEmpty}>Rooms you join will appear here later.</Text>
-              ) : recentRooms.map(room => (
-                <TouchableOpacity key={room.roomId} style={[styles.recentRow, themed.card]} onPress={() => chooseRecentRoom(room)}>
-                  <Text style={[styles.recentCode, themed.titleText]}>{room.roomId}</Text>
-                  <Text style={[styles.recentMeta, themed.mutedText]}>{room.name}</Text>
-                </TouchableOpacity>
-              ))}
-            </View>
           </ScrollView>
         )}
 
         {view === 'roomCreated' && roomId && (
-          <View style={styles.screen}>
-            {renderTopBar('Room Created', 'Share this code')}
-            <View style={styles.createdBody}>
-              <Text style={styles.pageTitle}>Room Created!</Text>
-              <Text style={styles.pageSub}>Share this code with your friends</Text>
-              <View style={styles.createdCodeBox}><Text selectable style={styles.createdCode}>{roomId}</Text></View>
-              <View style={styles.inviteActions}>
-                <TouchableOpacity style={styles.inviteBtn} onPress={() => copyRoom('code')} accessibilityRole="button"><Text style={styles.copyLabel}>{Platform.OS === 'web' ? 'Copy code' : 'Share code'}</Text></TouchableOpacity>
-                <TouchableOpacity style={[styles.inviteBtn, styles.shareBtn]} onPress={shareRoom}><Text style={styles.shareLabel}>Share Link</Text></TouchableOpacity>
+          <ScrollView contentContainerStyle={gameStyles.flow} showsVerticalScrollIndicator={false}>
+            {renderTopBar('Your room', 'Invite players or start right away')}
+            <View style={[gameStyles.hero, { backgroundColor: gameTone.panel, borderColor: gameTone.border }]}>
+              <GameTag tone={gameTone}>ROOM OPEN</GameTag>
+              <Text accessibilityRole="header" style={[gameStyles.heading, { color: gameTone.ink }]}>You’re hosting.</Text>
+              <Text style={[gameStyles.body, { color: gameTone.muted }]}>Give friends this code or send them the link. They can join after you start.</Text>
+              <View style={[gameStyles.inviteBox, { backgroundColor: gameTone.secondary, borderColor: gameTone.border }]}>
+                <Text style={[gameStyles.eyebrow, { color: gameTone.muted }]}>Room code</Text>
+                <Text selectable style={[gameStyles.code, { color: gameTone.ink }]}>{roomId}</Text>
+                <View style={gameStyles.row}>
+                  <GameButton tone={gameTone} flexible onPress={() => copyRoom('code')}>{Platform.OS === 'web' ? 'Copy code' : 'Share code'}</GameButton>
+                  <GameButton tone={gameTone} flexible onPress={shareRoom}>Share link</GameButton>
+                </View>
+                {!!inviteFeedback && <Text accessibilityLiveRegion="polite" style={[gameStyles.small, { color: gameTone.ink }]}>{inviteFeedback}</Text>}
               </View>
-              {!!inviteFeedback && <Text accessibilityLiveRegion="polite" style={styles.waitingText}>{inviteFeedback}</Text>}
-              <Text style={styles.waitingText}>Friends can join any time. No waiting room needed.</Text>
-              <TouchableOpacity style={styles.primaryBtn} onPress={() => setView('party')}><Text style={styles.primaryText}>Continue to Game</Text></TouchableOpacity>
-              <TouchableOpacity style={styles.outlineBtn} onPress={() => { leaveRoom(); setView('mode'); }}><Text style={styles.outlineText}>Cancel Room</Text></TouchableOpacity>
+              <GameButton tone={gameTone} kind="primary" onPress={() => setView('party')}>Open game board</GameButton>
             </View>
-          </View>
+          </ScrollView>
         )}
 
         {view === 'solo' && (
-          <View style={[styles.gameScreen, themed.root]}>
-            {renderTopBar(dailyDate ? 'Daily Word' : 'Solo Game', activeMeta.label)}
+          <View style={gameStyles.gameWorkspace}>
+            {renderTopBar(dailyDate ? 'Daily word' : 'Solo game', dailyDate ? `Daily challenge · ${dailyDate}` : activeMeta.label)}
             {renderBoard()}
           </View>
         )}
 
         {view === 'party' && roomId && (
-          <View style={[styles.gameScreen, themed.root]}>
+          <View style={gameStyles.gameWorkspace}>
             {renderTopBar(`Room ${roomId}`, roomSubtitle, true)}
             {renderPartyActions()}
-            <View style={[styles.playerStrip, isShort && styles.playerStripCompact]}>
-              {roomPlayers.slice(0, isShort ? 6 : 4).map((player, index) => (
-                <View key={player.player_id} style={[styles.playerChip, isShort && styles.playerChipCompact]}>
-                  <View style={[styles.avatarDot, index === 0 && styles.ownerDot]}><Text style={styles.avatarEmoji}>{player.player_emoji || '🙂'}</Text></View>
-                  {!isShort && <Text style={styles.playerChipText} numberOfLines={1}>{player.player_name}</Text>}
-                  <View style={styles.onlineDot} />
-                </View>
-              ))}
-            </View>
+            {!!roomPlayers.length && (
+              <ScrollView horizontal style={{ flexGrow: 0 }} contentContainerStyle={gameStyles.playerRail} showsHorizontalScrollIndicator={false}>
+                {roomPlayers.map((player, index) => (
+                  <View key={player.player_id} accessible accessibilityLabel={`${player.player_name}${index === 0 ? ', host' : ''}${player.player_id === playerId ? ', you' : ''}`}
+                    style={[gameStyles.player, { minHeight: isShort ? 33 : 37, backgroundColor: player.player_id === playerId ? gameTone.softMint : gameTone.panel, borderColor: gameTone.border }]}>
+                    <Text style={gameStyles.avatar}>{player.player_emoji || '🙂'}</Text>
+                    <Text numberOfLines={1} style={[gameStyles.small, { color: gameTone.ink, maxWidth: 88 }]}>{player.player_id === playerId ? 'You' : player.player_name}</Text>
+                  </View>
+                ))}
+              </ScrollView>
+            )}
             {renderBoard()}
           </View>
         )}
       </View>
 
-      <Modal visible={diffModal} transparent animationType="slide" onRequestClose={() => setDiffModal(false)}>
-        <TouchableWithoutFeedback onPress={() => setDiffModal(false)}><View style={styles.modalBackdrop} /></TouchableWithoutFeedback>
-        <View style={styles.sheet}>
-          <Text style={styles.sheetTitle}>Difficulty</Text>
-          {Object.entries(DIFF_META).map(([d, m]) => (
-            <TouchableOpacity
-              key={d}
-              style={[styles.sheetRow, difficulty === d && { borderColor: m.color }]}
-              onPress={() => changeDifficulty(d)}
-            >
-              <Text style={[styles.sheetRowTitle, difficulty === d && { color: m.color }]}>{m.label}</Text>
-              <Text style={styles.sheetRowMeta}>{m.desc} - {m.guesses}</Text>
-            </TouchableOpacity>
+      <GameSheet visible={diffModal} onClose={() => setDiffModal(false)} tone={gameTone} eyebrow="Puzzle setup" title="Change difficulty">
+        <Text style={[gameStyles.body, { color: gameTone.muted }]}>{roomId ? 'This sets the next puzzle difficulty for the room.' : 'Changing difficulty starts a new puzzle.'}</Text>
+        {renderDifficultyOptions(key => { if (key === difficulty) setDiffModal(false); else void changeDifficulty(key); }, true)}
+      </GameSheet>
+
+      <GameSheet visible={roomModal} onClose={() => setRoomModal(false)} tone={gameTone} eyebrow="Private party" title="Room details">
+        <View style={[gameStyles.inviteBox, { backgroundColor: gameTone.secondary, borderColor: gameTone.border }]}>
+          <Text style={[gameStyles.eyebrow, { color: gameTone.muted }]}>Invite code</Text>
+          <Text selectable style={[gameStyles.code, { color: gameTone.ink }]}>{roomId}</Text>
+          <View style={gameStyles.row}>
+            <GameButton tone={gameTone} flexible onPress={() => copyRoom('link')}>{Platform.OS === 'web' ? 'Copy link' : 'Share code'}</GameButton>
+            <GameButton tone={gameTone} flexible kind="primary" onPress={shareRoom}>Share invite</GameButton>
+          </View>
+          {!!inviteFeedback && <Text accessibilityLiveRegion="polite" style={[gameStyles.small, { color: gameTone.ink }]}>{inviteFeedback}</Text>}
+        </View>
+        <View style={gameStyles.row}>
+          <Text style={[gameStyles.title, gameStyles.flex, { color: gameTone.ink }]}>{roomPlayers.length || 1}/{maxRoomPlayers} players</Text>
+          <GameTag tone={gameTone}>{activeMeta.label}</GameTag>
+        </View>
+        <View style={gameStyles.stack}>
+          {roomPlayers.map((player, index) => (
+            <View style={[gameStyles.player, { backgroundColor: gameTone.secondary, borderColor: gameTone.border }]} key={player.player_id}>
+              <Text style={gameStyles.avatar}>{player.player_emoji || '🙂'}</Text>
+              <Text style={[gameStyles.small, gameStyles.flex, { color: gameTone.ink }]}>{player.player_name}{player.player_id === playerId ? ' (you)' : ''}</Text>
+              {index === 0 && <GameTag tone={gameTone}>Host</GameTag>}
+            </View>
           ))}
         </View>
-      </Modal>
+        <GameButton tone={gameTone} onPress={() => { setRoomModal(false); void openFriends(); }}>Open friends</GameButton>
+        <GameButton tone={gameTone} kind="danger" onPress={() => { leaveRoom(); setRoomModal(false); setView('mode'); }}>Leave room</GameButton>
+      </GameSheet>
 
-      <Modal visible={roomModal} transparent animationType="slide" onRequestClose={() => setRoomModal(false)}>
-        <TouchableWithoutFeedback onPress={() => setRoomModal(false)}><View style={styles.modalBackdrop} /></TouchableWithoutFeedback>
-        <View style={styles.sheet}>
-          <Text style={styles.sheetTitle}>Room Info</Text>
-          <View style={styles.infoGrid}>
-            <InfoRow label="Room code" value={roomId || '-'} />
-            <InfoRow label="Difficulty" value={activeMeta.label} />
-            <InfoRow label="Players" value={`${roomPlayers.length || 1}/8`} />
-          </View>
-          <View style={styles.inviteCard}>
-            <Text style={styles.copyCode}>{roomId}</Text>
-            <View style={styles.inviteActions}>
-              <TouchableOpacity style={styles.inviteBtn} onPress={() => copyRoom('link')} accessibilityRole="button"><Text style={styles.copyLabel}>{Platform.OS === 'web' ? 'Copy link' : 'Share code'}</Text></TouchableOpacity>
-              <TouchableOpacity style={[styles.inviteBtn, styles.shareBtn]} onPress={shareRoom}><Text style={styles.shareLabel}>Share</Text></TouchableOpacity>
-            </View>
-          </View>
-          {!!inviteFeedback && <Text accessibilityLiveRegion="polite" style={styles.waitingText}>{inviteFeedback}</Text>}
-          <View style={styles.playerList}>
-            {roomPlayers.map(player => (
-              <View key={player.player_id} style={styles.playerRow}>
-                <View style={styles.avatarDot}><Text style={styles.avatarEmoji}>{player.player_emoji || '🙂'}</Text></View>
-                <Text style={styles.playerName}>{player.player_name}{player.player_id === playerId ? ' (You)' : ''}</Text>
-                <View style={styles.onlineDot} />
-              </View>
-            ))}
-          </View>
-          <TouchableOpacity style={styles.dangerBtn} onPress={() => { leaveRoom(); setRoomModal(false); setView('mode'); }}><Text style={styles.dangerText}>Leave Room</Text></TouchableOpacity>
-        </View>
-      </Modal>
-
-      <Modal visible={friendsModal} transparent animationType="slide" onRequestClose={() => setFriendsModal(false)}>
-        <TouchableWithoutFeedback onPress={() => setFriendsModal(false)}><View style={styles.modalBackdrop} /></TouchableWithoutFeedback>
-        <View style={styles.sheet}>
-          <View style={styles.sheetHeader}>
-            <View>
-              <Text style={styles.sheetTitle}>Friends</Text>
-              <Text style={styles.helpText}>Add friends by username and invite online friends.</Text>
-            </View>
-            <TouchableOpacity style={styles.closeIconBtn} onPress={() => setFriendsModal(false)}><IconMark name="x" color={palette.text} /></TouchableOpacity>
-          </View>
-
-          <ScrollView style={styles.friendsScroll} showsVerticalScrollIndicator={false}>
+      <WordlePanel visible={friendsModal} close={() => setFriendsModal(false)}
+        title="Friends" caption="Search by username, manage requests, or invite a friend to your game." section="PLAY TOGETHER" palette={palette}>
           {!!friendsState?.party_invites?.length && (
             <View style={styles.socialSection}>
-              <Text style={styles.socialSectionTitle}>Party Invites</Text>
+              <Text style={[styles.socialSectionTitle, themed.titleText]}>Party Invites</Text>
               {friendsState.party_invites.map(invite => (
-                <View key={invite.invite_id} style={styles.socialRow}>
+                <View key={invite.invite_id} style={[styles.socialRow, themed.card]}>
                   <Text style={styles.socialAvatar}>{invite.from_player.emoji}</Text>
                   <View style={styles.socialInfo}>
-                    <Text style={styles.socialName} numberOfLines={1}>{invite.from_player.username}</Text>
-                    <Text style={styles.socialMeta}>Room {invite.room_id}</Text>
+                    <Text style={[styles.socialName, themed.titleText]} numberOfLines={1}>{invite.from_player.username}</Text>
+                    <Text style={[styles.socialMeta, themed.mutedText]}>Room {invite.room_id}</Text>
                   </View>
                   <TouchableOpacity style={styles.acceptBtn} onPress={() => acceptPartyInvite(invite.invite_id, invite.room_id)}><Text style={styles.acceptText}>Join</Text></TouchableOpacity>
                   <TouchableOpacity style={styles.declineBtn} onPress={() => respondPartyInvite(invite.invite_id, false)}><Text style={styles.declineText}>No</Text></TouchableOpacity>
@@ -1143,13 +1210,13 @@ export default function GameScreen() {
 
           {!!friendsState?.incoming_requests?.length && (
             <View style={styles.socialSection}>
-              <Text style={styles.socialSectionTitle}>Friend Requests</Text>
+              <Text style={[styles.socialSectionTitle, themed.titleText]}>Friend Requests</Text>
               {friendsState.incoming_requests.map(request => request.from_player && (
-                <View key={request.request_id} style={styles.socialRow}>
+                <View key={request.request_id} style={[styles.socialRow, themed.card]}>
                   <Text style={styles.socialAvatar}>{request.from_player.emoji}</Text>
                   <View style={styles.socialInfo}>
-                    <Text style={styles.socialName} numberOfLines={1}>{request.from_player.username}</Text>
-                    <Text style={styles.socialMeta}>wants to be friends</Text>
+                    <Text style={[styles.socialName, themed.titleText]} numberOfLines={1}>{request.from_player.username}</Text>
+                    <Text style={[styles.socialMeta, themed.mutedText]}>wants to be friends</Text>
                   </View>
                   <TouchableOpacity style={styles.acceptBtn} onPress={() => respondFriendRequest(request.request_id, true)}><Text style={styles.acceptText}>Accept</Text></TouchableOpacity>
                   <TouchableOpacity style={styles.declineBtn} onPress={() => respondFriendRequest(request.request_id, false)}><Text style={styles.declineText}>No</Text></TouchableOpacity>
@@ -1159,18 +1226,20 @@ export default function GameScreen() {
           )}
 
           <View style={styles.socialSection}>
-            <Text style={styles.socialSectionTitle}>Find Players</Text>
-            <TextInput style={styles.input} value={friendSearch} onChangeText={setFriendSearch} placeholder="Search username" placeholderTextColor="#64748B" autoCapitalize="none" />
-            {friendSearching && <ActivityIndicator color="#16C75A" />}
+            <Text style={[styles.socialSectionTitle, themed.titleText]}>Find Players</Text>
+            <TextInput accessibilityLabel="Find a player by username" style={[styles.input, themed.input]} value={friendSearch} onChangeText={setFriendSearch} placeholder="Search username" placeholderTextColor={palette.muted} autoCapitalize="none" autoCorrect={false} />
+            {friendSearching && <ActivityIndicator color={palette.accent} accessibilityLabel="Searching players" />}
+            {!friendSearching && friendSearch.trim().length === 1 && <Text style={[az.caption, themed.mutedText]}>Enter at least two characters.</Text>}
+            {!friendSearching && friendSearch.trim().length >= 2 && !friendResults.length && <Text style={[az.caption, themed.mutedText]}>No matching players.</Text>}
             {friendResults.map(player => {
               const alreadyFriend = friendsState?.friends.some(friend => friend.user_id === player.user_id);
               const alreadyRequested = friendsState?.outgoing_requests.some(request => request.to_player?.user_id === player.user_id);
               return (
-                <View key={player.user_id} style={styles.socialRow}>
+                <View key={player.user_id} style={[styles.socialRow, themed.card]}>
                   <TouchableOpacity onPress={() => openPlayerProfile(player)}><Text style={styles.socialAvatar}>{player.emoji}</Text></TouchableOpacity>
                   <TouchableOpacity style={styles.socialInfo} onPress={() => openPlayerProfile(player)}>
-                    <Text style={styles.socialName} numberOfLines={1}>{player.username}</Text>
-                    <Text style={styles.socialMeta}>{alreadyFriend ? 'Already friends' : alreadyRequested ? 'Request sent' : 'Leaderboard player'}</Text>
+                    <Text style={[styles.socialName, themed.titleText]} numberOfLines={1}>{player.username}</Text>
+                    <Text style={[styles.socialMeta, themed.mutedText]}>{alreadyFriend ? 'Already friends' : alreadyRequested ? 'Request sent' : 'Leaderboard player'}</Text>
                   </TouchableOpacity>
                   <TouchableOpacity disabled={alreadyFriend || alreadyRequested} style={[styles.acceptBtn, (alreadyFriend || alreadyRequested) && styles.disabledBtn]} onPress={() => sendFriendRequest(player.user_id)}>
                     <Text style={styles.acceptText}>{alreadyFriend ? 'Added' : alreadyRequested ? 'Sent' : 'Add'}</Text>
@@ -1181,201 +1250,150 @@ export default function GameScreen() {
           </View>
 
           <View style={styles.socialSection}>
-            <Text style={styles.socialSectionTitle}>Friends List</Text>
-            {friendsState?.friends?.length ? friendsState.friends.map((friend: FriendPlayer) => (
+            <Text style={[styles.socialSectionTitle, themed.titleText]}>Friends List</Text>
+            {friendsLoading ? <ActivityIndicator color={palette.accent} accessibilityLabel="Loading friends" /> : friendsFailed ? (
+              <PanelAction label="Retry loading friends" hint="Could not reach the server" onPress={() => void loadFriendsPanel()} palette={palette} />
+            ) : friendsState?.friends?.length ? friendsState.friends.map((friend: FriendPlayer) => (
               <View key={friend.user_id} style={[styles.friendRowWrap, openFriendMenuId === friend.user_id && styles.friendRowWrapOpen]}>
-                <View style={styles.socialRow}>
+                <View style={[styles.socialRow, themed.card]}>
                   <TouchableOpacity onPress={() => openPlayerProfile(friend)}><Text style={styles.socialAvatar}>{friend.emoji}</Text></TouchableOpacity>
                   <TouchableOpacity style={styles.socialInfo} onPress={() => openPlayerProfile(friend)}>
-                    <Text style={styles.socialName} numberOfLines={1}>{friend.username}</Text>
-                    <Text style={styles.socialMeta}>{friend.online ? friend.status || 'online' : 'offline'}</Text>
+                    <Text style={[styles.socialName, themed.titleText]} numberOfLines={1}>{friend.username}</Text>
+                    <Text style={[styles.socialMeta, themed.mutedText]}>{friend.online ? friend.status || 'online' : 'offline'}</Text>
                   </TouchableOpacity>
                   <View style={[styles.onlineDot, friend.online ? styles.onlineDotActive : styles.onlineDotMuted]} />
-                  <TouchableOpacity style={styles.friendDotsBtn} onPress={() => setOpenFriendMenuId(openFriendMenuId === friend.user_id ? null : friend.user_id)}>
-                    <IconMark name="dots" color="#F8FAFC" />
+                  <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Actions for ${friend.username}`} style={[styles.friendDotsBtn, themed.iconBtn]} onPress={() => setOpenFriendMenuId(openFriendMenuId === friend.user_id ? null : friend.user_id)}>
+                    <IconMark name="dots" color={palette.text} />
                   </TouchableOpacity>
                 </View>
                 {openFriendMenuId === friend.user_id && (
-                  <View style={styles.friendMenu}>
-                    <TouchableOpacity style={styles.friendMenuBtn} onPress={() => { setOpenFriendMenuId(null); openPlayerProfile(friend); }}><Text style={styles.friendMenuText}>Stats</Text></TouchableOpacity>
+                  <View style={[styles.friendMenu, themed.panel]}>
+                    <TouchableOpacity style={styles.friendMenuBtn} onPress={() => { setOpenFriendMenuId(null); openPlayerProfile(friend); }}><Text style={[styles.friendMenuText, themed.titleText]}>Stats</Text></TouchableOpacity>
                     <TouchableOpacity disabled={!friend.online || !(roomId || sessionId) || pendingInviteUserId === friend.user_id} style={[styles.friendMenuBtn, (!friend.online || !(roomId || sessionId) || pendingInviteUserId === friend.user_id) && styles.disabledBtn]} onPress={() => sendInviteToFriend(friend.user_id)}>
-                      <Text style={styles.friendMenuText}>{pendingInviteUserId === friend.user_id ? 'Pending' : 'Invite'}</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity disabled={!friend.online || !(roomId || sessionId) || pendingInviteUserId === friend.user_id} style={[styles.friendMenuBtn, (!friend.online || !(roomId || sessionId) || pendingInviteUserId === friend.user_id) && styles.disabledBtn]} onPress={() => sendInviteToFriend(friend.user_id)}>
-                      <Text style={styles.friendMenuText}>Request Join</Text>
+                      <Text style={[styles.friendMenuText, themed.titleText]}>{pendingInviteUserId === friend.user_id ? 'Pending' : 'Invite'}</Text>
                     </TouchableOpacity>
                     <TouchableOpacity style={[styles.friendMenuBtn, styles.friendRemoveBtn]} onPress={() => { setOpenFriendMenuId(null); removeFriend(friend.user_id); }}><Text style={styles.friendRemoveText}>Remove</Text></TouchableOpacity>
                   </View>
                 )}
               </View>
             )) : (
-              <Text style={styles.emptySocialText}>No friends yet. Search a username to add someone.</Text>
+              <Text style={[styles.emptySocialText, themed.mutedText]}>No friends yet. Search a username to add someone.</Text>
             )}
           </View>
-          </ScrollView>
-        </View>
-      </Modal>
+      </WordlePanel>
 
-      <Modal visible={!!pendingPartyInvite} transparent animationType="fade" onRequestClose={clearPendingPartyInvite}>
-        <TouchableWithoutFeedback onPress={clearPendingPartyInvite}><View style={styles.modalBackdrop} /></TouchableWithoutFeedback>
+      <GameSheet visible={!!pendingPartyInvite} onClose={clearPendingPartyInvite} tone={gameTone} eyebrow="Party invitation" title="You’re invited">
         {pendingPartyInvite && (
-          <View style={styles.invitePopup}>
-            <Text style={styles.socialAvatar}>{pendingPartyInvite.from_player.emoji}</Text>
-            <Text style={styles.sheetTitle}>{pendingPartyInvite.from_player.username} invited you</Text>
-            <Text style={styles.helpText}>Join party room {pendingPartyInvite.room_id}</Text>
-            <TouchableOpacity style={styles.primaryBtn} onPress={() => acceptPartyInvite(pendingPartyInvite.invite_id, pendingPartyInvite.room_id)}><Text style={styles.primaryText}>Join Party</Text></TouchableOpacity>
-            <TouchableOpacity style={styles.outlineBtn} onPress={() => { respondPartyInvite(pendingPartyInvite.invite_id, false); clearPendingPartyInvite(); }}><Text style={styles.outlineText}>Decline</Text></TouchableOpacity>
-          </View>
+          <>
+            <Text style={[gameStyles.title, { color: gameTone.ink }]}>{pendingPartyInvite.from_player.emoji} {pendingPartyInvite.from_player.username}</Text>
+            <Text style={[gameStyles.body, { color: gameTone.muted }]}>Join room {pendingPartyInvite.room_id} and play together.</Text>
+            <View style={gameStyles.row}>
+              <GameButton tone={gameTone} flexible disabled={inviteJoining} onPress={() => { void respondPartyInvite(pendingPartyInvite.invite_id, false); clearPendingPartyInvite(); }}>Decline</GameButton>
+              <GameButton tone={gameTone} flexible kind="primary" disabled={inviteJoining} busy={inviteJoining} onPress={() => acceptPartyInvite(pendingPartyInvite.invite_id, pendingPartyInvite.room_id)}>{inviteJoining ? 'Joining…' : 'Join party'}</GameButton>
+            </View>
+          </>
         )}
-      </Modal>
+      </GameSheet>
 
-      <Modal visible={helpModal} transparent animationType="fade" onRequestClose={() => setHelpModal(false)}>
-        <View style={styles.centerModal}>
-          <View style={styles.helpCard}>
-            <Text style={styles.sheetTitle}>How to Play</Text>
-            <View style={styles.exampleWord}>
-              {['W', 'O', 'R', 'D', 'E'].map((letter, index) => (
-                <View key={letter} style={[styles.exampleTile, index === 0 && styles.exampleGreen, index === 2 && styles.exampleYellow, index > 2 && styles.exampleGray]}>
-                  <Text style={styles.exampleLetter}>{letter}</Text>
-                </View>
-              ))}
+      <WordlePanel visible={helpModal} close={() => setHelpModal(false)} title="How to play"
+        section="QUICK GUIDE" caption="Six guesses to find the hidden five-letter word." palette={palette}>
+        <PanelSection label="Read the clues" palette={palette}>
+          {([
+            ['C', 'Correct spot', 'This letter belongs exactly here.', '#226B44', '#fff'],
+            ['R', 'Somewhere else', 'The word contains this letter, but not in this spot.', '#F4CD72', '#17231A'],
+            ['X', 'Not in the word', 'Try a different letter in your next guess.', '#33464A', '#fff'],
+          ]).map(([letter, title, caption, bg, fg]) => (
+            <View key={letter} style={az.legendRow}>
+              <Text style={[az.legendTile, { backgroundColor: bg, color: fg }]}>{letter}</Text>
+              <View style={az.flex}><Text style={[az.strong, themed.titleText]}>{title}</Text><Text style={[az.caption, themed.mutedText]}>{caption}</Text></View>
             </View>
-            <Text style={styles.helpText}>Green means correct place, yellow means wrong place, gray means not in the word.</Text>
-            <Text style={styles.helpText}>Solo is private. Party keeps the room alive so friends can talk and play shared or individual boards.</Text>
-            <TouchableOpacity style={styles.primaryBtn} onPress={() => setHelpModal(false)}><Text style={styles.primaryText}>Got It</Text></TouchableOpacity>
-          </View>
+          ))}
+        </PanelSection>
+        <PanelSection label="Choose how to play" palette={palette}>
+          <Text style={[az.caption, themed.bodyText]}>Solo gives you a fresh puzzle whenever you want. Daily gives everyone the same word. In Party, join by room code and use shared or individual boards.</Text>
+        </PanelSection>
+        <PanelAction label="Back to Wordle" onPress={() => setHelpModal(false)} palette={palette} />
+      </WordlePanel>
+
+      <WordlePanel visible={statsModal} close={() => setStatsModal(false)} title="Your statistics"
+        section="PLAYER PROGRESS" caption="Progress on this device, by difficulty." palette={palette}>
+        <PanelSection label="Game history" palette={palette}>
+          <StatsSummary palette={palette} stats={stats} activeTab={statsTab} onTabChange={setStatsTab} />
+        </PanelSection>
+        <PanelAction label="Open leaderboard" hint="Compare scores with other players" onPress={() => { setStatsModal(false); void openLeaderboard('overall'); }} palette={palette} />
+      </WordlePanel>
+
+      <WordlePanel visible={profileModal} close={closeProfile} title="Create your profile"
+        section="PLAYER ACCOUNT" caption="Play as a guest any time. A profile is needed only for ranking and friends." palette={palette}>
+        <PanelSection label="Public username" palette={palette}>
+          <Text style={[az.caption, themed.mutedText]}>3 to 16 characters: letters, numbers, or underscores. Your profile is remembered on this device.</Text>
+          <TextInput accessibilityLabel="Public username" value={usernameInput} maxLength={16}
+            onChangeText={(value) => { setUsernameInput(value.toLowerCase().replace(/[^a-z0-9_]/g, '')); setUsernameStatus(''); }}
+            placeholder="e.g. word_player" autoCapitalize="none" autoCorrect={false}
+            returnKeyType="done" onSubmitEditing={() => void saveLeaderboardProfile()}
+            placeholderTextColor={palette.muted} style={[styles.input, themed.input]} />
+          {!!usernameStatus && <Text accessibilityRole="alert" style={styles.fieldError}>{usernameStatus}</Text>}
+          <PanelAction label={`${selectedEmoji}  Choose avatar`} onPress={() => setEmojiModal(true)} palette={palette} />
+        </PanelSection>
+        <TouchableOpacity accessibilityRole="button" accessibilityState={{ busy: usernameSaving, disabled: usernameSaving }}
+          disabled={usernameSaving} style={[styles.primaryBtn, usernameSaving && styles.disabledBtn]} onPress={() => void saveLeaderboardProfile()}>
+          <Text style={styles.primaryText}>{usernameSaving ? 'Saving…' : 'Save profile'}</Text>
+        </TouchableOpacity>
+        <PanelAction label="Continue as guest" onPress={closeProfile} palette={palette} />
+      </WordlePanel>
+
+      <WordlePanel visible={leaderboardModal} close={() => setLeaderboardModal(false)}
+        title="Leaderboard" caption={leaderboardPeriod === 'weekly' ? (leaderboardData?.resets_at ? `Weekly ranks · resets ${formatShortDate(leaderboardData.resets_at)}` : 'Weekly rankings') : 'All-time rankings'} section="RANKINGS" palette={palette}>
+        <View style={az.pillRow}>
+          {(['weekly', 'all_time'] as LeaderboardPeriod[]).map(period => (
+            <PanelChoice key={period} label={period === 'weekly' ? 'This week' : 'All time'} active={leaderboardPeriod === period} onPress={() => void selectLeaderboardPeriod(period)} palette={palette} />
+          ))}
         </View>
-      </Modal>
-
-      <Modal visible={statsModal} transparent animationType="slide" onRequestClose={() => setStatsModal(false)}>
-        <View style={styles.centerModal}>
-          <View style={styles.helpCard}>
-            <Text style={styles.sheetTitle}>Statistics</Text>
-            <StatsSummary stats={stats} activeTab={statsTab} onTabChange={setStatsTab} gameStatus={gameStatus} guesses={guesses} />
-            <TouchableOpacity style={styles.inlineAction} onPress={() => { setStatsModal(false); openLeaderboard('overall'); }}><Text style={styles.inlineActionText}>Open Leaderboard</Text></TouchableOpacity>
-            <TouchableOpacity style={styles.primaryBtn} onPress={() => setStatsModal(false)}><Text style={styles.primaryText}>Close</Text></TouchableOpacity>
-          </View>
+        <View style={az.pillRow}>
+          {(['overall', 'easy', 'moderate', 'difficult', 'prodigy', 'rules'] as LeaderboardTab[]).map(tab => (
+            <PanelChoice key={tab} label={tab === 'overall' ? 'Overall' : tab === 'rules' ? 'Scoring' : DIFF_META[tab].label}
+              active={leaderboardTab === tab} onPress={() => { setLeaderboardTab(tab); if (tab !== 'rules') void refreshLeaderboard(tab, leaderboardPeriod); }} palette={palette} />
+          ))}
         </View>
-      </Modal>
-
-      <Modal visible={profileModal} transparent animationType="fade" onRequestClose={() => setProfileModal(false)}>
-        <View style={styles.centerModal}>
-          <View style={[styles.menuCard, themed.card]}>
-            <View style={styles.sheetHeader}>
-              <Text style={[styles.sheetTitle, themed.titleText]}>Choose Username</Text>
-              <TouchableOpacity style={[styles.closeIconBtn, themed.iconBtn]} onPress={() => setProfileModal(false)}>
-                <IconMark name="x" color={palette.text} />
-              </TouchableOpacity>
-            </View>
-            <Text style={[styles.helpText, themed.subtleText]}>Pick one public username for leaderboard rankings. It is saved on this device.</Text>
-            <TouchableOpacity style={styles.emojiPickerButton} onPress={() => setEmojiModal(true)}>
-              <Text style={styles.emojiPickerButtonText}>{selectedEmoji}</Text>
-              <Text style={styles.emojiPickerLabel}>Change emoji</Text>
-            </TouchableOpacity>
-            <TextInput
-              value={usernameInput}
-              onChangeText={(value) => { setUsernameInput(value.toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 16)); setUsernameStatus(''); }}
-              placeholder="unique_username"
-              placeholderTextColor="#64748B"
-              autoCapitalize="none"
-              style={[styles.input, themed.input]}
-            />
-            {!!usernameStatus && <Text style={styles.fieldError}>{usernameStatus}</Text>}
-            <TouchableOpacity style={styles.primaryBtn} onPress={saveLeaderboardProfile}><Text style={styles.primaryText}>Save Username</Text></TouchableOpacity>
-            <TouchableOpacity style={styles.ghostBtn} onPress={() => setProfileModal(false)}><Text style={styles.ghostText}>Continue as Guest</Text></TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
-
-      <Modal visible={leaderboardModal} transparent animationType="slide" onRequestClose={() => setLeaderboardModal(false)}>
-        <View style={styles.centerModal}>
-          <View style={[styles.leaderboardCard, themed.card]}>
-            <View style={styles.sheetHeader}>
-              <View>
-                <Text style={[styles.sheetTitle, themed.titleText]}>Leaderboard</Text>
-                <Text style={[styles.topSubtitle, themed.mutedText]}>
-                  {leaderboardPeriod === 'weekly'
-                    ? `This week${leaderboardData?.resets_at ? ` · resets ${formatShortDate(leaderboardData.resets_at)}` : ''}`
-                    : 'All-time rankings'}
-                </Text>
-              </View>
-              <TouchableOpacity style={[styles.closeIconBtn, themed.iconBtn]} onPress={() => setLeaderboardModal(false)}>
-                <IconMark name="x" color={palette.text} />
-              </TouchableOpacity>
-            </View>
-            <View style={styles.periodToggle}>
-              {(['weekly', 'all_time'] as LeaderboardPeriod[]).map(period => (
-                <TouchableOpacity key={period} style={[styles.periodPill, leaderboardPeriod === period && styles.periodPillActive]} onPress={() => selectLeaderboardPeriod(period)}>
-                  <Text style={[styles.periodPillText, leaderboardPeriod === period && styles.periodPillTextActive]}>{period === 'weekly' ? 'This Week' : 'All Time'}</Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-            {!leaderboardProfile && (
-              <TouchableOpacity
-                accessibilityRole="button"
-                style={[styles.outlineBtn, themed.iconBtn]}
-                onPress={() => { setLeaderboardModal(false); ensureLeaderboardProfile(); }}
-              >
-                <Text style={[styles.outlineText, themed.bodyText]}>Create a username to rank your games</Text>
-              </TouchableOpacity>
-            )}
-            <View style={styles.leaderboardTabs}>
-              {(['overall', 'easy', 'moderate', 'difficult', 'prodigy', 'rules'] as LeaderboardTab[]).map(tab => (
-                <TouchableOpacity key={tab} style={[styles.leaderboardTab, leaderboardTab === tab && styles.leaderboardTabActive]} onPress={() => { setLeaderboardTab(tab); if (tab !== 'rules') refreshLeaderboard(tab, leaderboardPeriod); }}>
-                  <Text style={[styles.leaderboardTabText, leaderboardTab === tab && styles.leaderboardTabTextActive]}>{tab}</Text>
-                </TouchableOpacity>
-              ))}
-            </View>
+        {!leaderboardProfile && <PanelSection label="Rank your games" palette={palette}>
+          <PanelAction label="Create a username" hint="Optional. You can still play as a guest." onPress={() => { setLeaderboardModal(false); ensureLeaderboardProfile('leaderboard'); }} palette={palette} />
+        </PanelSection>}
             {leaderboardTab === 'rules' ? (
-              <View style={styles.rulesBox}>
-                <Text style={styles.ruleTitle}>Scoring Rules</Text>
-                <Text style={styles.ruleText}>Easy win: 100 points</Text>
-                <Text style={styles.ruleText}>Moderate win: 140 points</Text>
-                <Text style={styles.ruleText}>Difficult win: 180 points</Text>
-                <Text style={styles.ruleText}>Prodigy win: 250 points</Text>
-                <Text style={styles.ruleText}>Efficiency bonus: 10 × remaining guesses</Text>
-                <Text style={styles.ruleText}>No-hint bonus: +15</Text>
-                <Text style={styles.ruleText}>Hint penalty: -10 × hints used</Text>
-                <Text style={styles.ruleExample}>Example: Easy win in 4 guesses with no hints = 100 + 20 + 15 = 135.</Text>
+              <View style={[styles.rulesBox, themed.panel]}>
+                <Text style={[styles.ruleTitle, themed.titleText]}>Scoring Rules</Text>
+                <Text style={[styles.ruleText, themed.bodyText]}>Easy win: 100 points</Text>
+                <Text style={[styles.ruleText, themed.bodyText]}>Moderate win: 140 points</Text>
+                <Text style={[styles.ruleText, themed.bodyText]}>Difficult win: 180 points</Text>
+                <Text style={[styles.ruleText, themed.bodyText]}>Prodigy win: 250 points</Text>
+                <Text style={[styles.ruleText, themed.bodyText]}>Efficiency bonus: 10 × remaining guesses</Text>
+                <Text style={[styles.ruleText, themed.bodyText]}>No-hint bonus: +15</Text>
+                <Text style={[styles.ruleText, themed.bodyText]}>Hint penalty: -10 × hints used</Text>
+                <Text style={[styles.ruleExample, themed.mutedText]}>Example: Easy win in 4 guesses with no hints = 100 + 20 + 15 = 135.</Text>
               </View>
             ) : leaderboardLoading ? (
               <View style={styles.boardLoading}><ActivityIndicator color="#16C75A" /><Text style={styles.boardLoadingText}>Loading rankings...</Text></View>
+            ) : !leaderboardData ? (
+              <PanelAction label="Retry rankings" hint="Could not reach the leaderboard" onPress={() => void refreshLeaderboard(leaderboardTab, leaderboardPeriod)} palette={palette} />
             ) : (
-              <ScrollView style={styles.leaderboardList} contentContainerStyle={styles.leaderboardListContent}>
+              <View style={styles.leaderboardListContent}>
                 {leaderboardData?.current_user && !leaderboardData.entries.some(entry => entry.user_id === leaderboardData.current_user?.user_id) && (
-                  <LeaderboardRow entry={leaderboardData.current_user} current onPress={openPublicProfile} />
+                  <LeaderboardRow entry={leaderboardData.current_user} current palette={palette} onPress={openPublicProfile} />
                 )}
                 {(leaderboardData?.entries ?? []).map(entry => (
-                  <LeaderboardRow key={entry.user_id} entry={entry} current={entry.user_id === leaderboardProfile?.user_id} onPress={openPublicProfile} />
+                  <LeaderboardRow key={entry.user_id} entry={entry} current={entry.user_id === leaderboardProfile?.user_id} palette={palette} onPress={openPublicProfile} />
                 ))}
-                {!leaderboardData?.entries?.length && <Text style={styles.hintEmptyText}>No ranked games yet. Finish a puzzle to appear here.</Text>}
-              </ScrollView>
-            )}
-          </View>
-        </View>
-      </Modal>
-
-      <Modal visible={publicProfileModal} transparent animationType="slide" onRequestClose={() => setPublicProfileModal(false)}>
-        <View style={styles.centerModal}>
-          <View style={[styles.publicProfileCard, themed.card]}>
-            <View style={styles.sheetHeader}>
-              <View style={styles.publicProfileHeader}>
-                <Text style={styles.publicProfileEmoji}>{publicProfile?.player.emoji || '🙂'}</Text>
-                <View>
-                  <Text style={[styles.sheetTitle, themed.titleText]}>{publicProfile?.player.username || 'Loading player'}</Text>
-                  <Text style={[styles.topSubtitle, themed.mutedText]}>
-                    Week #{publicProfile?.ranks.weekly ?? '-'} · All-time #{publicProfile?.ranks.all_time ?? '-'}
-                  </Text>
-                </View>
+                {!leaderboardData?.entries?.length && <Text style={[styles.hintEmptyText, themed.mutedText]}>No ranked games yet. Finish a puzzle to appear here.</Text>}
               </View>
-              <TouchableOpacity style={[styles.closeIconBtn, themed.iconBtn]} onPress={() => setPublicProfileModal(false)}>
-                <IconMark name="x" color={palette.text} />
-              </TouchableOpacity>
-            </View>
+            )}
+
+      </WordlePanel>
+
+      <WordlePanel visible={publicProfileModal} close={() => setPublicProfileModal(false)}
+        title={publicProfile ? `${publicProfile.player.emoji || '🙂'}  ${publicProfile.player.username}` : 'Player profile'} caption={publicProfile ? `Weekly rank #${publicProfile.ranks.weekly ?? '–'} · All time #${publicProfile.ranks.all_time ?? '–'}` : 'Public stats and achievement progress'} section="PLAYER PROFILE" palette={palette}>
             {publicProfileLoading ? (
               <View style={styles.boardLoading}><ActivityIndicator color="#16C75A" /><Text style={styles.boardLoadingText}>Loading profile...</Text></View>
             ) : publicProfile ? (
-              <ScrollView style={styles.publicProfileScroll} contentContainerStyle={styles.publicProfileContent}>
+              <View style={styles.publicProfileContent}>
                 {publicProfile.player.user_id !== leaderboardProfile?.user_id && (
                   <View style={styles.profileActions}>
                     {isFriend(publicProfile.player.user_id) ? (
@@ -1383,9 +1401,6 @@ export default function GameScreen() {
                         <View style={styles.profileActionRow}>
                           <TouchableOpacity disabled={!selectedProfileFriend?.online || !(roomId || sessionId) || pendingInviteUserId === publicProfile.player.user_id} style={[styles.inlineAction, (!selectedProfileFriend?.online || !(roomId || sessionId) || pendingInviteUserId === publicProfile.player.user_id) && styles.disabledBtn]} onPress={() => sendInviteToFriend(publicProfile.player.user_id)}>
                             <Text style={styles.inlineActionText}>{pendingInviteUserId === publicProfile.player.user_id ? 'Pending' : 'Invite'}</Text>
-                          </TouchableOpacity>
-                          <TouchableOpacity disabled={!selectedProfileFriend?.online || !(roomId || sessionId) || pendingInviteUserId === publicProfile.player.user_id} style={[styles.inlineAction, (!selectedProfileFriend?.online || !(roomId || sessionId) || pendingInviteUserId === publicProfile.player.user_id) && styles.disabledBtn]} onPress={() => sendInviteToFriend(publicProfile.player.user_id)}>
-                            <Text style={styles.inlineActionText}>Request Join</Text>
                           </TouchableOpacity>
                         </View>
                         <TouchableOpacity style={[styles.declineBtn, styles.profileSmallDanger]} onPress={() => removeFriend(publicProfile.player.user_id)}><Text style={styles.declineText}>Remove</Text></TouchableOpacity>
@@ -1404,215 +1419,131 @@ export default function GameScreen() {
                     </TouchableOpacity>
                   ))}
                 </View>
-                <PublicStatsPanel stats={publicProfile.all_time[publicProfileTab]} weeklyStats={publicProfile.weekly[publicProfileTab]} />
+                <PublicStatsPanel palette={palette} stats={publicProfile.all_time[publicProfileTab]} weeklyStats={publicProfile.weekly[publicProfileTab]} />
                 <Text style={styles.achievementSectionTitle}>Achievements</Text>
                 <View style={styles.achievementList}>
-                  {publicProfile.achievements.map(item => <AchievementCard key={item.id} item={item} />)}
+                  {publicProfile.achievements.map(item => <AchievementCard key={item.id} item={item} palette={palette} />)}
                 </View>
-              </ScrollView>
+              </View>
             ) : (
-              <Text style={styles.hintEmptyText}>Profile stats are not available yet. Try again after the backend finishes redeploying.</Text>
+              <Text style={styles.hintEmptyText}>Could not load this player’s statistics. Close this view and try again.</Text>
             )}
-          </View>
-        </View>
-      </Modal>
 
-      <Modal visible={settingsModal} transparent animationType="fade" onRequestClose={() => setSettingsModal(false)}>
-        <View style={styles.centerModal}>
-          <View style={[styles.menuCard, themed.card]}>
-            <View style={styles.sheetHeader}>
-              <Text style={[styles.sheetTitle, themed.titleText]}>Settings</Text>
-              <TouchableOpacity style={[styles.closeIconBtn, themed.iconBtn]} onPress={() => setSettingsModal(false)}>
-                <IconMark name="x" color={palette.text} />
-              </TouchableOpacity>
-            </View>
-            <SettingToggle label="Sound Effects" value={settings.sound} onPress={() => updateSetting('sound', !settings.sound)} />
-            <SettingToggle
-              label="Vibration"
-              value={settings.vibration && supportsVibration}
-              disabled={!supportsVibration}
-              note={!supportsVibration ? 'Not supported on this device/browser' : undefined}
-              onPress={() => supportsVibration && updateSetting('vibration', !settings.vibration)}
-            />
-            <SettingToggle label="Voice Chat" value={settings.voiceChat} onPress={() => updateSetting('voiceChat', !settings.voiceChat)} />
-            <View style={styles.settingRow}>
-              <Text style={styles.menuText}>Theme</Text>
-              <View style={styles.themeToggle}>
-                {(['dark', 'light'] as const).map(mode => (
-                  <TouchableOpacity key={mode} style={[styles.themePill, settings.theme === mode && styles.themePillActive]} onPress={() => updateSetting('theme', mode)}>
-                    <Text style={[styles.themePillText, settings.theme === mode && styles.themePillTextActive]}>{mode}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-            </View>
-            <View style={styles.settingRow}>
-              <Text style={styles.menuText}>Default Difficulty</Text>
-              <View style={styles.settingOptions}>
-                {Object.entries(DIFF_META).map(([key, meta]) => (
-                  <TouchableOpacity key={key} style={[styles.settingPill, settings.defaultDifficulty === key && { borderColor: meta.color }]} onPress={() => updateSetting('defaultDifficulty', key)}>
-                    <Text style={[styles.settingPillText, settings.defaultDifficulty === key && { color: meta.color }]}>{meta.mark}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-            </View>
-            <TouchableOpacity style={styles.menuRow} onPress={() => { setHelpModal(true); setSettingsModal(false); }}><Text style={styles.menuText}>How to Play</Text><Text style={styles.chevron}>{'>'}</Text></TouchableOpacity>
-            <TouchableOpacity style={styles.menuRow} onPress={() => { setStatsModal(true); setSettingsModal(false); }}><Text style={styles.menuText}>Statistics</Text><Text style={styles.chevron}>{'>'}</Text></TouchableOpacity>
-            <TouchableOpacity style={styles.menuRow} onPress={() => { setSettingsModal(false); openLeaderboard('overall'); }}><Text style={styles.menuText}>Leaderboard</Text><Text style={styles.chevron}>{'>'}</Text></TouchableOpacity>
-            <TouchableOpacity style={styles.menuRow}><Text style={styles.menuText}>Achievements</Text><Text style={styles.menuMuted}>Soon</Text></TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
+      </WordlePanel>
 
-      <Modal visible={emojiModal} transparent animationType="slide" onRequestClose={() => setEmojiModal(false)}>
-        <TouchableWithoutFeedback onPress={() => setEmojiModal(false)}><View style={styles.modalBackdrop} /></TouchableWithoutFeedback>
-        <View style={[styles.sheet, themed.card]}>
-          <View style={styles.sheetHeader}>
-            <Text style={[styles.sheetTitle, themed.titleText]}>Choose Emoji</Text>
-            <TouchableOpacity style={[styles.closeIconBtn, themed.iconBtn]} onPress={() => setEmojiModal(false)}>
-              <IconMark name="x" color={palette.text} />
-            </TouchableOpacity>
+      <WordlePanel visible={settingsModal} close={() => setSettingsModal(false)} title="Settings"
+        section="MAKE IT YOURS" caption="Preferences are remembered on this device." palette={palette}>
+        <PanelSection label="Appearance" palette={palette}>
+          <View style={az.pillRow}>{(['dark', 'light'] as const).map(mode => (
+            <PanelChoice key={mode} label={mode === 'dark' ? 'Dark' : 'Light'} active={settings.theme === mode} onPress={() => updateSetting('theme', mode)} palette={palette} />
+          ))}</View>
+        </PanelSection>
+        <PanelSection label="Gameplay" palette={palette}>
+          <SettingToggle palette={palette} label="Sound effects" note="Play a sound when typing and submitting guesses" value={settings.sound} onPress={() => updateSetting('sound', !settings.sound)} />
+          <SettingToggle palette={palette} label="Vibration" value={settings.vibration && supportsVibration} disabled={!supportsVibration}
+            note={!supportsVibration ? 'Not supported on this browser' : 'Feel feedback when tapping keys'} onPress={() => supportsVibration && updateSetting('vibration', !settings.vibration)} />
+          <Text style={[az.strong, themed.titleText]}>Default difficulty</Text>
+          <View style={az.pillRow}>{Object.entries(DIFF_META).map(([key, meta]) => (
+            <PanelChoice key={key} label={meta.label} active={settings.defaultDifficulty === key} onPress={() => updateSetting('defaultDifficulty', key)} palette={palette} />
+          ))}</View>
+          <Text style={[az.caption, themed.mutedText]}>In-game voice is currently unavailable. Room text chat still works.</Text>
+        </PanelSection>
+        <PanelSection label="Profile & help" palette={palette}>
+          {!leaderboardProfile && <PanelAction label="Create a profile" hint="Optional for ranking and friends" onPress={() => { setSettingsModal(false); ensureLeaderboardProfile(); }} palette={palette} />}
+          <PanelAction label="Your statistics" hint="See wins, streaks and guess history" onPress={() => { setSettingsModal(false); setStatsModal(true); }} palette={palette} />
+          <PanelAction label="Leaderboard" onPress={() => { setSettingsModal(false); void openLeaderboard('overall'); }} palette={palette} />
+          <PanelAction label="How to play" onPress={() => { setSettingsModal(false); setHelpModal(true); }} palette={palette} />
+        </PanelSection>
+      </WordlePanel>
+
+      <WordlePanel visible={emojiModal} close={() => setEmojiModal(false)} title="Choose your avatar"
+        section="PLAYER IDENTITY" caption="Pick an emoji to appear next to your name." palette={palette}>
+        {EMOJI_GROUPS.map((group, index) => (
+          <PanelSection key={index} label={['Faces', 'Energy', 'Extras'][index]} palette={palette}>
+            <View style={az.pillRow}>{group.map(emoji =>
+              <PanelChoice key={emoji} label={emoji} active={selectedEmoji === emoji}
+                onPress={() => { setSelectedEmoji(emoji); setEmojiModal(false); }} palette={palette} />
+            )}</View>
+          </PanelSection>
+        ))}
+        <PanelAction label="Close avatar picker" onPress={() => setEmojiModal(false)} palette={palette} />
+      </WordlePanel>
+
+      <GameSheet visible={chatModal} onClose={() => setChatModal(false)} tone={gameTone} eyebrow={roomId ? `Room ${roomId}` : 'Party'} title="Room chat">
+        <ScrollView ref={chatScrollRef} nestedScrollEnabled style={gameStyles.chatList} contentContainerStyle={gameStyles.chatContent}
+          keyboardShouldPersistTaps="handled" onContentSizeChange={() => chatScrollRef.current?.scrollToEnd({ animated: false })}>
+          {chatMessages.length ? chatMessages.map(message => (
+            <ChatBubble key={message.message_id} message={message} mine={message.player_id === playerId} tone={gameTone} />
+          )) : <Text style={[gameStyles.body, { color: gameTone.muted }]}>No messages yet. Try a quick reply to get things going.</Text>}
+        </ScrollView>
+        <ScrollView horizontal contentContainerStyle={gameStyles.playerRail} showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+          {QUICK_CHATS.map(message => <GameButton key={message} tone={gameTone} onPress={() => sendChat(message)}>{message}</GameButton>)}
+        </ScrollView>
+        <View style={gameStyles.row}>
+          <TextInput value={chatInput} onChangeText={setChatInput} accessibilityLabel="Message to room"
+            placeholder="Write a message" placeholderTextColor={gameTone.muted} maxLength={180} returnKeyType="send"
+            onSubmitEditing={() => { void sendChat(chatInput); }}
+            style={[gameStyles.formField, gameStyles.flex, { backgroundColor: gameTone.secondary, borderColor: gameTone.border, color: gameTone.ink }]} />
+          <GameButton tone={gameTone} kind="primary" disabled={!chatInput.trim()} onPress={() => sendChat(chatInput)}>Send</GameButton>
+        </View>
+      </GameSheet>
+
+      <GameSheet visible={hintModal} onClose={() => setHintModal(false)} tone={gameTone} eyebrow="Hints" title="Puzzle clues">
+        {hints.length ? hints.map(hint => (
+          <View key={`${hint.level}-${hint.text}`} style={[gameStyles.inviteBox, { backgroundColor: gameTone.softWarn, borderColor: gameTone.border }]}>
+            <Text style={[gameStyles.eyebrow, { color: gameTone.warn }]}>Clue {hint.level}{hint.revealed_position && hint.revealed_letter ? ` · ${ordinal(hint.revealed_position)} letter: ${hint.revealed_letter}` : ''}</Text>
+            <Text style={[gameStyles.body, { color: gameTone.ink }]}>{hint.text}</Text>
           </View>
-          {EMOJI_GROUPS.map((group, index) => (
-            <View key={index} style={styles.emojiGroup}>
-              {group.map(emoji => (
-                <TouchableOpacity key={emoji} style={[styles.emojiOptionLarge, selectedEmoji === emoji && styles.emojiOptionActive]} onPress={() => { setSelectedEmoji(emoji); setEmojiModal(false); }}>
-                  <Text style={styles.emojiOptionLargeText}>{emoji}</Text>
-                </TouchableOpacity>
+        )) : <Text style={[gameStyles.body, { color: gameTone.muted }]}>No clues revealed yet.</Text>}
+      </GameSheet>
+
+      <GameSheet visible={showResultOverlay && !leaderboardModal && gameStatus !== 'playing' && (view === 'solo' || (view === 'party' && !!roomId))}
+        onClose={() => setShowResultOverlay(false)} tone={gameTone}
+        eyebrow={dailyDate ? 'Daily challenge' : roomId ? 'Party results' : 'Solo results'}
+        title={gameStatus === 'won' ? 'Puzzle solved!' : 'Out of guesses'}>
+        <View style={[gameStyles.hero, { backgroundColor: gameTone.secondary, borderColor: gameTone.border }]}>
+          <View style={gameStyles.wrap}>
+            <GameTag tone={gameTone}>{guesses.length}/{maxGuesses} guesses</GameTag>
+            {dailyDate && <GameTag tone={gameTone}>{dailyStreak}-day streak</GameTag>}
+            {!!hintsUsed && <GameTag tone={gameTone}>Hint-assisted</GameTag>}
+          </View>
+          {!!answer && <Text style={[gameStyles.code, { color: gameTone.ink }]}>{answer}</Text>}
+          {!!results.length && (
+            <View style={gameStyles.resultMiniBoard} accessibilityLabel="Board summary">
+              {results.map((row, rowIndex) => (
+                <View key={rowIndex} style={gameStyles.resultMiniRow}>
+                  {row.map((state, colIndex) => (
+                    <View key={colIndex} style={[gameStyles.resultMiniCell, { backgroundColor: state === 'correct' ? gameTone.mint : state === 'present' ? gameTone.warn : gameTone.border }]} />
+                  ))}
+                </View>
               ))}
             </View>
-          ))}
-        </View>
-      </Modal>
-
-      <Modal visible={chatModal} transparent animationType="slide" onRequestClose={() => setChatModal(false)}>
-        <TouchableWithoutFeedback onPress={() => setChatModal(false)}><View style={styles.modalBackdrop} /></TouchableWithoutFeedback>
-        <View style={[styles.sheet, themed.card]}>
-          <View style={styles.sheetHeader}>
-            <Text style={[styles.sheetTitle, themed.titleText]}>Room Chat</Text>
-            <TouchableOpacity style={[styles.closeIconBtn, themed.iconBtn]} onPress={() => setChatModal(false)}>
-              <IconMark name="x" color={palette.text} />
-            </TouchableOpacity>
-          </View>
-          <ScrollView style={styles.chatList} contentContainerStyle={styles.chatListContent}>
-            {chatMessages.length === 0 ? (
-              <Text style={[styles.recentEmpty, themed.mutedText]}>No messages yet.</Text>
-            ) : chatMessages.map(message => (
-              <ChatBubble key={message.message_id} message={message} mine={message.player_id === playerId} />
-            ))}
-          </ScrollView>
-          <View style={styles.quickChatRow}>
-            {QUICK_CHATS.map(text => (
-              <TouchableOpacity key={text} style={[styles.quickChatPill, themed.iconBtn]} onPress={() => sendChat(text)}>
-                <Text style={[styles.quickChatText, themed.bodyText]}>{text}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-          <View style={styles.chatInputRow}>
-            <TextInput
-              value={chatInput}
-              onChangeText={setChatInput}
-              placeholder="Message room"
-              placeholderTextColor={palette.muted}
-              style={[styles.input, styles.chatInput, themed.input]}
-              maxLength={180}
-            />
-            <TouchableOpacity style={styles.chatSendBtn} onPress={() => sendChat(chatInput)}>
-              <IconMark name="send" color="#fff" />
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
-
-      <Modal visible={hintModal} transparent animationType="slide" onRequestClose={() => setHintModal(false)}>
-        <TouchableWithoutFeedback onPress={() => setHintModal(false)}><View style={styles.modalBackdrop} /></TouchableWithoutFeedback>
-        <View style={[styles.sheet, themed.card]}>
-          <View style={styles.sheetHeader}>
-            <Text style={[styles.sheetTitle, themed.titleText]}>Puzzle Clues</Text>
-            <TouchableOpacity style={[styles.closeIconBtn, themed.iconBtn]} onPress={() => setHintModal(false)}>
-              <IconMark name="x" color={palette.text} />
-            </TouchableOpacity>
-          </View>
-          {hints.length ? hints.map((hint) => <HintFullCard key={`${hint.level}-${hint.text}`} hint={hint} />) : (
-            <Text style={[styles.hintEmptyText, themed.bodyText]}>No clues revealed yet.</Text>
+          )}
+          {answerInfo && (
+            <View style={gameStyles.stack}>
+              {!!answerInfo.part_of_speech && <Text style={[gameStyles.eyebrow, { color: gameTone.muted }]}>{answerInfo.part_of_speech}</Text>}
+              <Text style={[gameStyles.body, { color: gameTone.ink }]}>{answerInfo.definition}</Text>
+              {!!answerInfo.example && <Text style={[gameStyles.small, { color: gameTone.muted }]}>{answerInfo.example}</Text>}
+            </View>
           )}
         </View>
-      </Modal>
-
-      {showResultOverlay && gameStatus !== 'playing' && (view === 'solo' || (view === 'party' && roomId)) && (
-        <View style={styles.overlay}>
-          <View style={styles.resultCard}>
-            <View style={styles.logoMarkSmall}><Text style={styles.logoMarkText}>W</Text></View>
-            <Text style={[styles.resultTitle, gameStatus === 'won' ? styles.win : styles.loss]}>{gameStatus === 'won' ? 'You Win!' : 'Game Over'}</Text>
-            {dailyDate && <Text style={styles.hintAssistedText}>Daily streak: {dailyStreak}</Text>}
-            {answer && <Text style={styles.answerText}>{gameStatus === 'won' ? `The word was ${answer}` : `The word was ${answer}`}</Text>}
-            {hintsUsed > 0 && <Text style={styles.hintAssistedText}>Hint-assisted</Text>}
-            {answerInfo && <AnswerMeaningCard info={answerInfo} />}
-            <StatsSummary stats={stats} activeTab="overall" gameStatus={gameStatus} guesses={guesses} compact />
-            <TouchableOpacity style={styles.inlineAction} onPress={() => openLeaderboard('overall')}><Text style={styles.inlineActionText}>View Leaderboard</Text></TouchableOpacity>
-            {roomId ? (
-              <>
-                <TouchableOpacity style={styles.primaryBtn} onPress={createSharedGame}><Text style={styles.primaryText}>Continue Together</Text></TouchableOpacity>
-                <TouchableOpacity style={styles.outlineBtn} onPress={createIndividualGame}><Text style={styles.outlineText}>Play Individually</Text></TouchableOpacity>
-              </>
-            ) : (
-              <TouchableOpacity style={styles.primaryBtn} onPress={() => startGame(dailyDate ? 'easy' : difficulty)}><Text style={styles.primaryText}>{dailyDate ? 'Play Unlimited' : 'Play Again'}</Text></TouchableOpacity>
-            )}
+        {roomId ? (
+          <View style={gameStyles.row}>
+            <GameButton tone={gameTone} flexible disabled={resultPending} onPress={() => nextPuzzle('individual')}>Play individually</GameButton>
+            <GameButton tone={gameTone} flexible kind="primary" disabled={resultPending} busy={resultPending} onPress={() => nextPuzzle('shared')}>{resultPending ? 'Starting…' : 'Play together'}</GameButton>
           </View>
+        ) : (
+          <GameButton tone={gameTone} kind="primary" disabled={resultPending} busy={resultPending} onPress={() => nextPuzzle('solo')}>{resultPending ? 'Starting…' : dailyDate ? 'Play unlimited' : 'Play again'}</GameButton>
+        )}
+        <View style={gameStyles.row}>
+          <GameButton tone={gameTone} flexible onPress={() => setShowResultOverlay(false)}>Review board</GameButton>
+          <GameButton tone={gameTone} flexible onPress={() => { setShowResultOverlay(false); void openLeaderboard('overall'); }}>Leaderboard</GameButton>
         </View>
-      )}
+        {(gameTransitionError || toast?.type === 'error') && <Text accessibilityRole="alert" style={[gameStyles.small, { color: gameTone.danger }]}>{gameTransitionError || toast?.message}</Text>}
+      </GameSheet>
     </SafeAreaView>
   );
 }
-
-const InfoRow: React.FC<{ label: string; value: string }> = ({ label, value }) => (
-  <View style={styles.infoRow}>
-    <Text style={styles.infoLabel}>{label}</Text>
-    <Text style={styles.infoValue}>{value}</Text>
-  </View>
-);
-
-const AnswerMeaningCard: React.FC<{ info: AnswerInfo }> = ({ info }) => (
-  <View style={styles.meaningCard}>
-    <Text style={styles.meaningWord}>{info.word}</Text>
-    {!!info.part_of_speech && <Text style={styles.meaningPos}>{info.part_of_speech}</Text>}
-    <Text style={styles.meaningDefinition}>{info.definition}</Text>
-    {!!info.example && <Text style={styles.meaningExample}>{info.example}</Text>}
-  </View>
-);
-
-const HintPreview: React.FC<{ hint: HintState; compact?: boolean }> = ({ hint, compact = false }) => {
-  if (hint.kind === 'letter' && hint.revealed_position && hint.revealed_letter) {
-    return (
-      <View style={[styles.hintLetterPill, compact && styles.hintPreviewChip]}>
-        <Text style={styles.hintLetterLabel}>{ordinal(hint.revealed_position)} letter</Text>
-        <Text style={styles.hintLetterValue}>{hint.revealed_letter}</Text>
-      </View>
-    );
-  }
-
-  return (
-    <View style={[styles.hintTextChip, compact && styles.hintPreviewChip]}>
-      <Text style={styles.hintChipKicker}>Hint {hint.level}</Text>
-      <Text style={styles.hintInlineText} numberOfLines={1} ellipsizeMode="tail">
-        {hint.text}
-      </Text>
-    </View>
-  );
-};
-
-const HintFullCard: React.FC<{ hint: HintState }> = ({ hint }) => (
-  <View style={styles.hintFullCard}>
-    <View style={styles.hintFullHeader}>
-      <Text style={styles.hintFullKicker}>Hint {hint.level}</Text>
-      {hint.kind === 'letter' && hint.revealed_position && hint.revealed_letter ? (
-        <View style={styles.hintFullLetterBadge}>
-          <Text style={styles.hintFullLetterBadgeText}>{ordinal(hint.revealed_position)}: {hint.revealed_letter}</Text>
-        </View>
-      ) : null}
-    </View>
-    <Text style={styles.hintFullText}>{hint.text}</Text>
-  </View>
-);
 
 const ordinal = (value: number) => {
   if (value % 100 >= 10 && value % 100 <= 20) return `${value}th`;
@@ -1620,10 +1551,10 @@ const ordinal = (value: number) => {
   return `${value}${suffix}`;
 };
 
-const ChatBubble: React.FC<{ message: ChatMessage; mine: boolean }> = ({ message, mine }) => (
-  <View style={[styles.chatBubble, mine && styles.chatBubbleMine]}>
-    <Text style={styles.chatAuthor}>{message.player_emoji || '🙂'} {message.player_name}</Text>
-    <Text style={styles.chatText}>{message.text}</Text>
+const ChatBubble: React.FC<{ message: ChatMessage; mine: boolean; tone: GameplayTone }> = ({ message, mine, tone }) => (
+  <View style={[gameStyles.bubble, { alignSelf: mine ? 'flex-end' : 'flex-start', backgroundColor: mine ? tone.softMint : tone.secondary, borderColor: tone.border }]}>
+    <Text style={[gameStyles.small, { color: tone.muted }]}>{mine ? 'You' : `${message.player_emoji || '🙂'} ${message.player_name}`}</Text>
+    <Text style={[gameStyles.body, { color: tone.ink }]}>{message.text}</Text>
   </View>
 );
 
@@ -1635,61 +1566,66 @@ const formatShortDate = (value: string) => {
   }
 };
 
-const PublicStatsPanel: React.FC<{ stats?: PublicStatsScope; weeklyStats?: PublicStatsScope }> = ({ stats, weeklyStats }) => {
-  const source = stats ?? {
-    scope: 'overall', score: 0, games_played: 0, wins: 0, losses: 0, win_rate: 0,
-    current_streak: 0, max_streak: 0, total_guesses: 0, avg_guesses: null,
-    hint_games: 0, hint_wins: 0, guess_distribution: [0, 0, 0, 0, 0, 0],
-  };
-  const distribution = source.guess_distribution ?? [0, 0, 0, 0, 0, 0];
-  const max = Math.max(...distribution, 1);
-  return (
-    <View style={styles.publicStatsBox}>
-      <View style={styles.statsRow}>
-        <View style={styles.statBox}><Text style={styles.statValue}>{source.games_played}</Text><Text style={styles.statLabel}>Played</Text></View>
-        <View style={styles.statBox}><Text style={styles.statValue}>{source.win_rate}%</Text><Text style={styles.statLabel}>Win Rate</Text></View>
-        <View style={styles.statBox}><Text style={styles.statValue}>{source.current_streak}</Text><Text style={styles.statLabel}>Streak</Text></View>
-        <View style={styles.statBox}><Text style={styles.statValue}>{source.max_streak}</Text><Text style={styles.statLabel}>Best</Text></View>
-      </View>
-      <Text style={styles.avgLine}>Score {source.score} · This week {weeklyStats?.score ?? 0} · Avg guesses per win: {source.avg_guesses ?? '-'}</Text>
-      {distribution.map((count, index) => (
-        <View key={index} style={styles.distRow}>
-          <Text style={styles.distNum}>{index + 1}</Text>
-          <View style={[styles.distBar, { flex: count ? count / max : 0.08 }]}><Text style={styles.distCount}>{count}</Text></View>
-        </View>
-      ))}
+const ScoreSummary = ({ cells, palette }: { cells: [string, string | number][]; palette: PanelPalette }) => (
+  <View style={az.metrics}>{cells.map(([label, value]) => (
+    <View key={label} style={[az.metric, { borderColor: palette.border, backgroundColor: palette.panel }]}>
+      <Text style={[az.metricValue, { color: palette.text }]}>{value}</Text>
+      <Text style={[az.caption, { color: palette.muted }]}>{label}</Text>
     </View>
-  );
+  ))}</View>
+);
+const GuessDistribution = ({ counts, palette }: { counts: number[]; palette: PanelPalette }) => {
+  const largest = Math.max(...counts, 1);
+  return <View style={az.distribution}>
+    {counts.map((count, idx) => (
+      <View key={idx} accessible accessibilityLabel={`${idx + 1} guesses: ${count} wins`} style={az.legendRow}>
+        <Text style={[az.caption, { color: palette.muted, width: 18 }]}>{idx + 1}</Text>
+        <View style={[az.track, { backgroundColor: palette.border }]}><View style={{ width: `${count / largest * 100}%`, height: 8, backgroundColor: palette.accent }} /></View>
+        <Text style={[az.caption, { color: palette.text, minWidth: 18, textAlign: 'right' }]}>{count}</Text>
+      </View>
+    ))}
+  </View>;
 };
 
-const AchievementCard: React.FC<{ item: AchievementProgress }> = ({ item }) => {
+const PublicStatsPanel: React.FC<{ stats?: PublicStatsScope; weeklyStats?: PublicStatsScope; palette: PanelPalette }> = ({ stats, weeklyStats, palette }) => (
+  <PanelSection label="Performance" palette={palette}>
+    <ScoreSummary palette={palette} cells={[
+      ['Played', stats?.games_played ?? 0], ['Win rate', `${stats?.win_rate ?? 0}%`],
+      ['Streak', stats?.current_streak ?? 0], ['Best', stats?.max_streak ?? 0],
+    ]} />
+    <Text style={[az.caption, { color: palette.muted }]}>Score {stats?.score ?? 0} · This week {weeklyStats?.score ?? 0} · Avg guesses per win: {stats?.avg_guesses ?? '–'}</Text>
+    <GuessDistribution palette={palette} counts={stats?.guess_distribution ?? [0, 0, 0, 0, 0, 0]} />
+  </PanelSection>
+);
+
+const AchievementCard: React.FC<{ item: AchievementProgress; palette: PanelPalette }> = ({ item, palette }) => {
   const pct = Math.min(100, Math.round((item.current / Math.max(item.target, 1)) * 100));
   return (
-    <View style={[styles.achievementCard, item.unlocked && styles.achievementUnlocked]}>
+    <View style={[styles.achievementCard, { backgroundColor: palette.surface, borderColor: item.unlocked ? palette.accent : palette.border }]}>
       <Text style={styles.achievementIcon}>{item.icon}</Text>
       <View style={styles.achievementCopy}>
         <View style={styles.achievementTitleRow}>
-          <Text style={styles.achievementTitle}>{item.title}</Text>
-          <Text style={[styles.achievementStatus, item.unlocked && styles.achievementStatusUnlocked]}>{item.unlocked ? 'Unlocked' : `${item.current}/${item.target}`}</Text>
+          <Text style={[styles.achievementTitle, { color: palette.text }]}>{item.title}</Text>
+          <Text style={[styles.achievementStatus, { color: item.unlocked ? palette.accent : palette.muted }]}>{item.unlocked ? 'Unlocked' : `${item.current}/${item.target}`}</Text>
         </View>
-        <Text style={styles.achievementDesc}>{item.description}</Text>
-        <View style={styles.achievementTrack}><View style={[styles.achievementFill, { width: `${pct}%` }]} /></View>
+        <Text style={[styles.achievementDesc, { color: palette.muted }]}>{item.description}</Text>
+        <View style={[styles.achievementTrack, { backgroundColor: palette.border }]}><View style={[styles.achievementFill, { width: `${pct}%`, backgroundColor: palette.accent }]} /></View>
       </View>
     </View>
   );
 };
 
-const LeaderboardRow: React.FC<{ entry: LeaderboardEntry; current?: boolean; onPress?: (entry: LeaderboardEntry) => void }> = ({ entry, current, onPress }) => (
-  <TouchableOpacity style={[styles.leaderboardRow, current && styles.leaderboardRowCurrent]} onPress={() => onPress?.(entry)} activeOpacity={0.82}>
-    <Text style={styles.leaderRank}>#{entry.rank}</Text>
+const LeaderboardRow: React.FC<{ entry: LeaderboardEntry; current?: boolean; onPress?: (entry: LeaderboardEntry) => void; palette: PanelPalette }> = ({ entry, current, onPress, palette }) => (
+  <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Rank ${entry.rank}, ${entry.username}, ${entry.score} points`} style={[styles.leaderboardRow, { backgroundColor: palette.surface, borderColor: current ? palette.accent : palette.border }]} onPress={() => onPress?.(entry)} activeOpacity={0.82}>
+    <Text style={[styles.leaderRank, { color: palette.accent }]}>#{entry.rank}</Text>
     <Text style={styles.leaderEmoji}>{entry.emoji || '🙂'}</Text>
     <View style={styles.leaderNameWrap}>
-      <Text style={styles.leaderName} numberOfLines={1}>{entry.username}{current ? ' (You)' : ''}</Text>
-      <Text style={styles.leaderMeta}>{entry.wins} wins · {entry.win_rate}% · streak {entry.current_streak}/{entry.max_streak}</Text>
+      <Text style={[styles.leaderName, { color: palette.text }]} numberOfLines={1}>{entry.username}{current ? ' (You)' : ''}</Text>
+      <Text style={[styles.leaderMeta, { color: palette.muted }]}>{entry.wins} wins · {entry.win_rate}% · streak {entry.current_streak}/{entry.max_streak}</Text>
     </View>
     <View style={styles.leaderScoreWrap}>
-      <Text style={styles.leaderScore}>{entry.score}</Text>
-      <Text style={styles.leaderAvg}>{entry.avg_guesses ? `${entry.avg_guesses} avg` : 'no avg'}</Text>
+      <Text style={[styles.leaderScore, { color: palette.accent }]}>{entry.score}</Text>
+      <Text style={[styles.leaderAvg, { color: palette.muted }]}>{entry.avg_guesses ? `${entry.avg_guesses} avg` : 'no avg'}</Text>
     </View>
   </TouchableOpacity>
 );
@@ -1717,64 +1653,40 @@ const IconMark: React.FC<{ name: 'dots' | 'info' | 'x' | 'chat' | 'share' | 'sen
   return <Text style={[styles.inlineIconText, { color }]}>›</Text>;
 };
 
-const SettingToggle: React.FC<{ label: string; value: boolean; onPress: () => void; disabled?: boolean; note?: string }> = ({ label, value, onPress, disabled = false, note }) => (
-  <TouchableOpacity style={[styles.settingRow, disabled && styles.settingDisabled]} onPress={onPress} activeOpacity={disabled ? 1 : 0.78} disabled={disabled}>
-    <View style={styles.settingCopy}>
-      <Text style={styles.menuText}>{label}</Text>
-      {!!note && <Text style={styles.settingNote}>{note}</Text>}
+const SettingToggle: React.FC<{ label: string; value: boolean; onPress: () => void; palette: PanelPalette; disabled?: boolean; note?: string }> = ({ label, value, onPress, palette, disabled = false, note }) => (
+  <TouchableOpacity accessibilityRole="switch" accessibilityLabel={label} aria-checked={value} accessibilityState={{ checked: value, disabled }}
+    style={[az.toggleRow, { borderColor: palette.border }, disabled && styles.settingDisabled]} onPress={onPress} disabled={disabled}>
+    <View style={az.flex}>
+      <Text style={[az.strong, { color: palette.text }]}>{label}</Text>
+      {!!note && <Text style={[az.caption, { color: palette.muted }]}>{note}</Text>}
     </View>
-    <View style={[styles.toggleTrack, value && styles.toggleTrackOn]}>
-      <View style={[styles.toggleThumb, value && styles.toggleThumbOn]} />
+    <View style={[styles.toggleTrack, { backgroundColor: value ? palette.accent : palette.border }]}>
+      <View style={[styles.toggleThumb, value && styles.toggleThumbOn, { backgroundColor: value ? palette.bg : palette.text }]} />
     </View>
   </TouchableOpacity>
 );
 
 const StatsSummary: React.FC<{
-  stats: any;
-  activeTab: StatsTab;
-  onTabChange?: (tab: StatsTab) => void;
-  gameStatus: 'playing' | 'won' | 'lost';
-  guesses: string[];
-  compact?: boolean;
-}> = ({ stats, activeTab, onTabChange, gameStatus, guesses, compact = false }) => {
-  const source = activeTab === 'overall'
-    ? stats
-    : { gamesPlayed: 0, wins: 0, losses: 0, currentStreak: 0, maxStreak: 0, guessDistribution: [0, 0, 0, 0, 0, 0], ...(stats.byDifficulty?.[activeTab] ?? {}) };
-  const winPct = source.gamesPlayed > 0 ? Math.round((source.wins / source.gamesPlayed) * 100) : 0;
-  const avgGuesses = source.wins > 0
-    ? (source.guessDistribution.reduce((sum: number, count: number, index: number) => sum + count * (index + 1), 0) / source.wins).toFixed(1)
-    : '-';
-  const maxDist = Math.max(...source.guessDistribution, 1);
-  const tabs: StatsTab[] = ['overall', 'easy', 'moderate', 'difficult', 'prodigy'];
-
-  return (
-    <>
-      {!compact && (
-        <View style={styles.statsTabs}>
-          {tabs.map(tab => (
-            <TouchableOpacity key={tab} style={[styles.statsTab, activeTab === tab && styles.statsTabActive]} onPress={() => onTabChange?.(tab)}>
-              <Text style={[styles.statsTabText, activeTab === tab && styles.statsTabTextActive]}>{tab}</Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-      )}
-      <View style={styles.statsRow}>
-        {[{ v: source.gamesPlayed, l: 'Played' }, { v: `${winPct}%`, l: 'Win Rate' }, { v: source.currentStreak, l: 'Streak' }, { v: source.maxStreak, l: 'Best' }].map(({ v, l }) => (
-          <View key={l} style={styles.statBox}><Text style={styles.statValue}>{v}</Text><Text style={styles.statLabel}>{l}</Text></View>
-        ))}
-      </View>
-      {!compact && <Text style={styles.avgLine}>Avg guesses per win: <Text style={{ fontWeight: '800' }}>{avgGuesses}</Text></Text>}
-      {!compact && source.guessDistribution.map((count: number, idx: number) => {
-      const pct = Math.max((count / maxDist) * 100, 5);
-      return (
-        <View key={idx} style={styles.distRow}>
-          <Text style={styles.distNum}>{idx + 1}</Text>
-          <View style={[styles.distBar, { width: `${pct}%` }]}><Text style={styles.distCount}>{count}</Text></View>
-        </View>
-      );
-      })}
-    </>
-  );
+  stats: ReturnType<typeof useGameState>['stats'];
+  activeTab: StatsTab; onTabChange: (tab: StatsTab) => void; palette: PanelPalette;
+}> = ({ stats, activeTab, onTabChange, palette }) => {
+  const empty = { gamesPlayed: 0, wins: 0, currentStreak: 0, maxStreak: 0, guessDistribution: [0, 0, 0, 0, 0, 0] };
+  const source = activeTab === 'overall' ? stats : stats.byDifficulty?.[activeTab] ?? empty;
+  const winPct = source.gamesPlayed ? Math.round(source.wins / source.gamesPlayed * 100) : 0;
+  const avg = source.wins ? (source.guessDistribution.reduce((sum, count, i) => sum + count * (i + 1), 0) / source.wins).toFixed(1) : '–';
+  return <>
+    <View style={az.pillRow}>
+      {(['overall', 'easy', 'moderate', 'difficult', 'prodigy'] as StatsTab[]).map(tab => (
+        <PanelChoice key={tab} label={tab === 'overall' ? 'Overall' : DIFF_META[tab].label} active={activeTab === tab} onPress={() => onTabChange(tab)} palette={palette} />
+      ))}
+    </View>
+    <ScoreSummary palette={palette} cells={[
+      ['Played', source.gamesPlayed], ['Win rate', `${winPct}%`], ['Streak', source.currentStreak], ['Best', source.maxStreak],
+    ]} />
+    <Text style={[az.caption, { color: palette.muted }]}>Average guesses per win: {avg}</Text>
+    {source.wins ? <GuessDistribution palette={palette} counts={source.guessDistribution} />
+      : <Text style={[az.caption, { color: palette.muted }]}>Solve a puzzle to see your guess distribution.</Text>}
+  </>;
 };
 
 const createThemeStyles = (palette: Palette) => StyleSheet.create({
@@ -2146,4 +2058,19 @@ const styles = StyleSheet.create({
   distNum: { width: 18, color: '#F8FAFC', fontWeight: '900', textAlign: 'right' },
   distBar: { height: 22, minWidth: 24, borderRadius: 5, backgroundColor: '#16C75A', alignItems: 'flex-end', justifyContent: 'center', paddingHorizontal: 7 },
   distCount: { color: '#fff', fontWeight: '900', fontSize: 12 },
+});
+
+const az = StyleSheet.create({
+  pillRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  legendRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 3 },
+  legendTile: { width: 42, height: 42, lineHeight: 42, textAlign: 'center', borderRadius: 9, fontSize: 19, fontWeight: '800', overflow: 'hidden' },
+  flex: { flex: 1, gap: 3, minWidth: 0 },
+  strong: { fontSize: 14, fontWeight: '800' },
+  caption: { fontSize: 13, lineHeight: 19 },
+  metrics: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
+  metric: { flexGrow: 1, minWidth: 55, borderWidth: 1, borderRadius: 11, padding: 9, gap: 3, alignItems: 'center' },
+  metricValue: { fontSize: 22, fontWeight: '800' },
+  distribution: { gap: 2 },
+  track: { flex: 1, height: 8, borderRadius: 5, overflow: 'hidden' },
+  toggleRow: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 47, paddingVertical: 5 },
 });

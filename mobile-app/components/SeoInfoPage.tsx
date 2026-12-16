@@ -1,100 +1,75 @@
 import React from 'react';
-import { Link } from 'expo-router';
+import { Link, type Href } from 'expo-router';
 import Head from 'expo-router/head';
-import { Image, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 const SITE_URL = 'https://wordle-unlimited-party.vercel.app';
-
-type Section = {
-  title: string;
-  body: string;
-  items?: string[];
+export const infoColors = {
+  bg: '#071610', panel: '#0e241b', card: '#10281f', line: '#29463a', ink: '#f0fff6',
+  body: '#c3dbcd', soft: '#a6c2b4', mint: '#a5f5c1', deep: '#103c29',
+  amber: '#f2cd7d', tile: '#2a4539',
 };
 
-type SeoInfoPageProps = {
-  path: string;
-  title: string;
-  description: string;
-  eyebrow: string;
-  sections: Section[];
+type Section = { title: string; body: string; items?: string[] };
+type Props = {
+  path: string; title: string; description: string; eyebrow: string; sections: Section[];
+  children?: React.ReactNode;
+  noIndex?: boolean;
 };
-
-const navItems = [
-  { href: '/', label: 'Play' },
-  { href: '/how-to-play', label: 'How to Play' },
+const primaryLinks = [
+  { href: '/how-to-play', label: 'Guide' },
   { href: '/features', label: 'Features' },
-  { href: '/leaderboard', label: 'Leaderboard' },
-  { href: '/terms', label: 'Terms' },
-  { href: '/privacy', label: 'Privacy' },
+  { href: '/leaderboard', label: 'Rankings' },
 ];
-
-const pageArt: Record<string, { icon: string; accent: string; image?: string; note: string }> = {
-  '/how-to-play': { icon: '💡', accent: '#FACC15', note: 'Master the rules in minutes.' },
-  '/features': { icon: '👑', accent: '#22C55E', image: '/party-illustration.png', note: 'Built for solo focus and friend sessions.' },
-  '/leaderboard': { icon: '🏆', accent: '#FACC15', note: 'Climb the rankings without creating an account.' },
-  '/privacy': { icon: '🔒', accent: '#22C55E', note: 'Clear, minimal, and respectful.' },
-  '/terms': { icon: '🛡️', accent: '#8B5CF6', note: 'Simple rules for fair play.' },
-  '/contact': { icon: '✉️', accent: '#A855F7', note: 'Feedback, bugs, ideas, and SEO questions.' },
+const footerLinks = [
+  { href: '/', label: 'Play' }, ...primaryLinks, { href: '/contact', label: 'Feedback' },
+  { href: '/privacy', label: 'Privacy' }, { href: '/terms', label: 'Terms' },
+];
+const pageArt: Record<string, { word: string; tag: string; line: string }> = {
+  '/how-to-play': { word: 'SLATE', tag: 'THE FIRST GUESS', line: 'A good clue changes the next move.' },
+  '/features': { word: 'PARTY', tag: 'THE PARTY BOARD', line: 'One room. Your choice of board.' },
+  '/leaderboard': { word: 'SCORE', tag: 'THE SCOREBOARD', line: 'Every solved puzzle counts.' },
+  '/privacy': { word: 'TRUST', tag: 'THE DETAILS', line: 'What the game uses and why.' },
+  '/terms': { word: 'PLAYS', tag: 'FAIR PLAY', line: 'Simple rules for shared rooms.' },
+  '/contact': { word: 'NOTES', tag: 'FEEDBACK', line: 'A good report starts with what happened.' },
 };
 
-function MiniLogo() {
-  const tiles = [
-    ['W', '#22C55E'],
-    ['O', '#FBBF24'],
-    ['R', '#8B5CF6'],
-    ['D', '#22C55E'],
-  ];
-
+function NavLink({ href, label, active = false, primary = false }: { href: string; label: string; active?: boolean; primary?: boolean }) {
   return (
-    <View style={styles.logoRow}>
-      <View style={styles.logoTiles}>
-        {tiles.map(([letter, color]) => (
-          <View key={letter} style={[styles.logoTile, { backgroundColor: color }]}>
-            <Text style={styles.logoTileText}>{letter}</Text>
-          </View>
-        ))}
-      </View>
-      <View>
-        <Text style={styles.logoName}>WORDLE</Text>
-        <Text style={styles.logoSub}>Unlimited Party</Text>
-      </View>
-    </View>
+    <Link href={href as Href} asChild>
+      <Pressable accessibilityRole="link" accessibilityState={{ selected: active }}
+        style={StyleSheet.flatten([styles.navLink, active && styles.navCurrent, primary && styles.play])}>
+        <Text style={[styles.navText, active && styles.navCurrentText, primary && styles.playText]}>{label}</Text>
+      </Pressable>
+    </Link>
   );
 }
 
-function WordSample() {
-  const letters = [
-    ['W', '#22C55E'],
-    ['O', '#22C55E'],
-    ['R', '#FBBF24'],
-    ['D', '#374151'],
-    ['L', '#22C55E'],
-    ['E', '#374151'],
-  ];
-  return (
-    <View style={styles.wordSample}>
-      {letters.map(([letter, color], index) => (
-        <View key={`${letter}-${index}`} style={[styles.wordTile, { backgroundColor: color }]}>
-          <Text style={styles.wordTileText}>{letter}</Text>
-        </View>
-      ))}
-    </View>
-  );
+function TileRow({ word }: { word: string }) {
+  return <View style={styles.tiles} accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+    {word.split('').map((letter, index) => (
+      <View key={index} style={[styles.tile, index < 2 && styles.tileGreen, index === 2 && styles.tileGold]}>
+        <Text style={[styles.tileText, index < 3 && styles.tileTextDark]}>{letter}</Text>
+      </View>
+    ))}
+  </View>;
 }
 
-export function SeoInfoPage({ path, title, description, eyebrow, sections }: SeoInfoPageProps) {
-  const canonical = `${SITE_URL}${path}`;
-  const cleanTitle = title.replace(' - Wordle Unlimited Party', '');
+export function SeoInfoPage({ path, title, description, eyebrow, sections, children, noIndex = false }: Props) {
+  const canonical = SITE_URL + path;
+  const cleanTitle = title.replace(' - Wordle Unlimited Party', '').replace(' Wordle Unlimited Party', '');
   const art = pageArt[path] ?? pageArt['/features'];
   const { width } = useWindowDimensions();
-  const compact = width < 760;
+  const compact = width < 730;
+  const legal = path === '/terms' || path === '/privacy';
+  const showLegend = path === '/how-to-play';
 
   return (
-    <ScrollView style={styles.root} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+    <ScrollView style={styles.root} contentContainerStyle={styles.scroll}>
       <Head>
         <title>{title}</title>
         <meta name="description" content={description} />
-        <meta name="robots" content="index,follow" />
+        <meta name="robots" content={noIndex ? "noindex,follow" : "index,follow"} />
         <meta name="application-name" content="Wordle Unlimited Party" />
         <link rel="canonical" href={canonical} />
         <link rel="icon" type="image/png" href="/favicon.png" />
@@ -103,210 +78,136 @@ export function SeoInfoPage({ path, title, description, eyebrow, sections }: Seo
         <meta property="og:description" content={description} />
         <meta property="og:url" content={canonical} />
         <meta property="og:site_name" content="Wordle Unlimited Party" />
-        <meta property="og:image" content={`${SITE_URL}/party-illustration.png`} />
+        <meta property="og:image" content={SITE_URL + '/party-illustration.png'} />
         <meta name="twitter:title" content={title} />
         <meta name="twitter:description" content={description} />
-        <meta name="twitter:image" content={`${SITE_URL}/party-illustration.png`} />
+        <meta name="twitter:image" content={SITE_URL + '/party-illustration.png'} />
       </Head>
-
-      <View style={styles.glowA} />
-      <View style={styles.glowB} />
-
       <View style={styles.shell}>
-        <View style={[styles.topBar, compact && styles.topBarCompact]}>
-          <Link href="/" style={styles.logoLink}>
-            <MiniLogo />
+        <View style={styles.header}>
+          <Link href="/" asChild>
+            <Pressable accessibilityRole="link" accessibilityLabel="Wordle Unlimited Party home"
+              style={styles.brand}>
+              <View style={styles.logo}><Text style={styles.logoText}>W</Text></View>
+              <View><Text style={styles.brandTitle}>Wordle Unlimited</Text><Text style={styles.brandCaption}>PARTY EDITION</Text></View>
+            </Pressable>
           </Link>
-          <View style={[styles.nav, compact && styles.navCompact]}>
-            {navItems.map(item => (
-              <Link
-                key={item.href}
-                href={item.href as never}
-                style={[styles.navLink, path === item.href && styles.navLinkActive]}
-              >
-                {item.label}
-              </Link>
-            ))}
-          </View>
+          <NavLink href="/" label="Play now →" primary />
         </View>
-
-        <View style={[styles.mainGrid, compact && styles.mainGridCompact]}>
-          {!compact && <View style={styles.sidebar}>
-            <MiniLogo />
-            <View style={styles.sideNav}>
-              {navItems.map((item, index) => (
-                <Link key={item.href} href={item.href as never} style={[styles.sideLink, path === item.href && styles.sideLinkActive]}>
-                  <Text style={styles.sideNumber}>{index + 1}</Text>
-                  <Text style={styles.sideLabel}>{item.label}</Text>
-                </Link>
-              ))}
-            </View>
-            <View style={styles.statusBox}>
-              <View style={styles.statusDot} />
-              <View>
-                <Text style={styles.statusTitle}>Online</Text>
-                <Text style={styles.statusText}>Join a party anytime</Text>
-              </View>
-            </View>
-          </View>}
-
-          <View style={[styles.pagePanel, compact && styles.pagePanelCompact]}>
-            <View style={[styles.hero, compact && styles.heroCompact]}>
-              <View style={styles.heroCopy}>
-                <Link href="/" style={styles.backLink}>← Back to Game</Link>
-                <Text style={[styles.eyebrow, { color: art.accent }]}>{eyebrow}</Text>
-                <Text accessibilityRole="header" style={[styles.title, compact && styles.titleCompact]}>{cleanTitle}</Text>
-                <Text style={[styles.description, compact && styles.descriptionCompact]}>{description}</Text>
-                <View style={styles.quickStats}>
-                  <View style={styles.statPill}><Text style={styles.statIcon}>∞</Text><Text style={styles.statText}>Unlimited</Text></View>
-                  <View style={styles.statPill}><Text style={styles.statIcon}>🎙️</Text><Text style={styles.statText}>Voice</Text></View>
-                  <View style={styles.statPill}><Text style={styles.statIcon}>👥</Text><Text style={styles.statText}>Party</Text></View>
-                </View>
-              </View>
-
-              <View style={[styles.heroArt, compact && styles.heroArtCompact, { borderColor: art.accent }]}>
-                {art.image ? (
-                  <Image source={{ uri: art.image }} style={styles.heroImage} resizeMode="cover" />
-                ) : (
-                  <>
-                    <Text style={styles.heroIcon}>{art.icon}</Text>
-                    <WordSample />
-                  </>
-                )}
-                <Text style={styles.heroNote}>{art.note}</Text>
-              </View>
-            </View>
-
-            <View style={styles.cardGrid}>
-              {sections.map((section, index) => (
-                <View key={section.title} style={[styles.section, compact && styles.sectionCompact, index === 0 && { borderColor: art.accent }]}>
-                  <View style={styles.sectionHeader}>
-                    <View style={[styles.sectionBadge, { backgroundColor: `${art.accent}24`, borderColor: art.accent }]}>
-                      <Text style={[styles.sectionBadgeText, { color: art.accent }]}>{String(index + 1).padStart(2, '0')}</Text>
-                    </View>
-                    <Text style={styles.sectionTitle}>{section.title}</Text>
-                  </View>
-                  <Text style={styles.sectionBody}>{section.body}</Text>
-                  {section.items?.map(item => (
-                    <Text key={item} style={styles.listItem}>✓ {item}</Text>
-                  ))}
-                </View>
-              ))}
-            </View>
-
-            {path === '/how-to-play' && (
-              <View style={styles.rulePanel}>
-                <WordSample />
-                <View style={styles.legendRow}>
-                  <Text style={styles.legendGreen}>Green: correct spot</Text>
-                  <Text style={styles.legendYellow}>Yellow: wrong spot</Text>
-                  <Text style={styles.legendDark}>Dark: not in word</Text>
-                </View>
-              </View>
-            )}
-
-            <View style={[styles.footerHero, compact && styles.footerHeroCompact]}>
-              <Image source={{ uri: '/brand-logo.png' }} style={styles.footerLogoArt} resizeMode="contain" />
-              <View style={styles.footerCopy}>
-                <Text style={styles.footerTitle}>Words connect. Games bring us together.</Text>
-                <Text style={styles.footerText}>Play unlimited. Stay connected.</Text>
-                <Link href="/" style={styles.playButton}>Play Wordle Unlimited Party →</Link>
-              </View>
-            </View>
-          </View>
+        <View style={styles.nav}>
+          {primaryLinks.map(item => <NavLink key={item.href} {...item} active={path === item.href} />)}
         </View>
-
-        <View style={styles.footerNav}>
-          <Text style={styles.copyright}>© 2026 Wordle Unlimited Party</Text>
-          <View style={styles.footerLinks}>
-            {navItems.map(item => (
-              <Link key={item.href} href={item.href as never} style={styles.footerLink}>{item.label}</Link>
-            ))}
+        <View style={[styles.hero, !compact && styles.heroWide]}>
+          <View style={styles.heroText}>
+            <Text style={styles.eyebrow}>{eyebrow.toUpperCase()}</Text>
+            <Text accessibilityRole="header" style={[styles.title, !compact && styles.titleWide]}>{cleanTitle}</Text>
+            <Text style={styles.description}>{description}</Text>
           </View>
+          {!legal && !compact && (
+            <View style={styles.art}>
+              <Text style={styles.artTag}>{art.tag}</Text>
+              <TileRow word={art.word} />
+              <Text style={styles.artLine}>{art.line}</Text>
+            </View>
+          )}
+        </View>
+        {showLegend && <View style={styles.legend}>
+          {[
+            { tone: styles.tileGreen, label: 'Correct spot' },
+            { tone: styles.tileGold, label: 'Wrong spot' },
+            { tone: styles.tileBase, label: 'Not in word' },
+          ].map(item => <View key={item.label} style={styles.legendItem}>
+            <View style={[styles.legendSwatch, item.tone]} />
+            <Text style={styles.legendText}>{item.label}</Text>
+          </View>)}
+        </View>}
+        {children}
+        <View style={[styles.grid, !compact && !legal && styles.gridWide]}>
+          {sections.map((section, index) => (
+            <View key={section.title} style={[styles.section, !compact && !legal && styles.sectionWide]}>
+              <View style={styles.sectionTop}>
+                <Text style={styles.sectionNumber}>{String(index + 1).padStart(2, '0')}</Text>
+                <Text accessibilityRole="header" style={styles.sectionTitle}>{section.title}</Text>
+              </View>
+              <Text style={styles.sectionBody}>{section.body}</Text>
+              {section.items?.map(item => <View key={item} style={styles.item}>
+                <Text style={styles.itemMark}>•</Text><Text style={styles.itemText}>{item}</Text>
+              </View>)}
+            </View>
+          ))}
+        </View>
+        {!legal && <View style={styles.bottomCta}>
+          <View style={styles.bottomCopy}>
+            <Text style={styles.bottomTitle}>{path === '/leaderboard' ? 'Ready to post a score?' : 'Ready for the next word?'}</Text>
+            <Text style={styles.bottomText}>Open a solo puzzle or start a room with friends.</Text>
+          </View>
+          <NavLink href="/" label="Back to game →" primary />
+        </View>}
+        <View style={styles.footer}>
+          <Text style={styles.footerText}>WORDLE UNLIMITED PARTY</Text>
+          <View style={styles.footerNav}>{footerLinks.map(item => <NavLink key={item.href} {...item} active={path === item.href} />)}</View>
         </View>
       </View>
     </ScrollView>
   );
 }
 
+const c = infoColors;
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#050711' },
-  content: { minHeight: '100%', paddingHorizontal: 18, paddingVertical: 22 },
-  glowA: { position: 'absolute', width: 420, height: 420, borderRadius: 210, backgroundColor: 'rgba(124,58,237,0.22)', top: -140, right: -120 },
-  glowB: { position: 'absolute', width: 360, height: 360, borderRadius: 180, backgroundColor: 'rgba(34,197,94,0.12)', bottom: 60, left: -130 },
-  shell: { width: '100%', maxWidth: 1240, alignSelf: 'center', gap: 18 },
-  topBar: { minHeight: 64, borderWidth: 1, borderColor: '#2A1B55', backgroundColor: 'rgba(8,12,26,0.82)', borderRadius: 20, paddingHorizontal: 16, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 14 },
-  topBarCompact: { flexDirection: 'column', alignItems: 'flex-start', borderRadius: 20, paddingHorizontal: 14 },
-  logoLink: { textDecorationLine: 'none' },
-  logoRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  logoTiles: { width: 42, height: 42, flexDirection: 'row', flexWrap: 'wrap', gap: 2 },
-  logoTile: { width: 20, height: 20, borderRadius: 5, alignItems: 'center', justifyContent: 'center' },
-  logoTileText: { color: '#FFFFFF', fontSize: 13, fontWeight: '900' },
-  logoName: { color: '#FFFFFF', fontSize: 16, fontWeight: '900', letterSpacing: 1 },
-  logoSub: { color: '#B8C2D8', fontSize: 11, fontWeight: '800' },
-  nav: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end', gap: 10 },
-  navCompact: { justifyContent: 'flex-start', width: '100%', gap: 8 },
-  navLink: { color: '#B8C2D8', fontSize: 13, fontWeight: '800', paddingHorizontal: 12, paddingVertical: 8, textDecorationLine: 'none' },
-  navLinkActive: { color: '#FFFFFF', backgroundColor: '#311465', borderRadius: 12 },
-  mainGrid: { flexDirection: 'row', gap: 18, alignItems: 'stretch', justifyContent: 'center' },
-  mainGridCompact: { flexDirection: 'column' },
-  sidebar: { display: 'none' },
-  sidebarCompact: { width: '100%', flexDirection: 'row', alignItems: 'center', overflow: 'hidden' },
-  sideNav: { gap: 8 },
-  sideLink: { flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderColor: 'transparent', borderRadius: 14, paddingHorizontal: 12, paddingVertical: 12, textDecorationLine: 'none' },
-  sideLinkActive: { borderColor: '#7C3AED', backgroundColor: 'rgba(124,58,237,0.26)' },
-  sideNumber: { color: '#A78BFA', width: 20, fontSize: 12, fontWeight: '900' },
-  sideLabel: { color: '#F8FAFC', fontSize: 13, fontWeight: '900' },
-  statusBox: { borderWidth: 1, borderColor: '#1E2A44', backgroundColor: '#0D1728', borderRadius: 14, padding: 12, flexDirection: 'row', alignItems: 'center', gap: 10 },
-  statusDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: '#22C55E' },
-  statusTitle: { color: '#FFFFFF', fontSize: 12, fontWeight: '900' },
-  statusText: { color: '#9CA3AF', fontSize: 11, fontWeight: '700' },
-  pagePanel: { flex: 1, maxWidth: 860, borderWidth: 1, borderColor: '#263653', backgroundColor: 'rgba(7,12,25,0.94)', borderRadius: 24, padding: 20, gap: 18, overflow: 'hidden' },
-  pagePanelCompact: { borderRadius: 22, padding: 14 },
-  hero: { flexDirection: 'row', alignItems: 'center', gap: 18 },
-  heroCompact: { flexDirection: 'column' },
-  heroCopy: { flex: 1.1, justifyContent: 'center', gap: 10 },
-  backLink: { color: '#A7B3CC', fontSize: 13, fontWeight: '900', textDecorationLine: 'none' },
-  eyebrow: { fontSize: 13, fontWeight: '900', textTransform: 'uppercase' },
-  title: { color: '#FFFFFF', fontSize: 42, lineHeight: 48, fontWeight: '900' },
-  titleCompact: { fontSize: 30, lineHeight: 36 },
-  description: { color: '#D5DCF0', fontSize: 16, lineHeight: 25, fontWeight: '700', maxWidth: 620 },
-  descriptionCompact: { fontSize: 14, lineHeight: 22 },
-  quickStats: { display: 'none' },
-  statPill: { minWidth: 118, borderWidth: 1, borderColor: '#26324D', backgroundColor: '#111B2D', borderRadius: 16, paddingHorizontal: 12, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 8 },
-  statIcon: { color: '#F8FAFC', fontSize: 18, fontWeight: '900' },
-  statText: { color: '#E5E7EB', fontSize: 12, fontWeight: '900' },
-  heroArt: { flex: 0.9, minHeight: 260, borderWidth: 1, backgroundColor: '#10162A', borderRadius: 24, alignItems: 'center', justifyContent: 'center', padding: 18, overflow: 'hidden', gap: 14 },
-  heroArtCompact: { minHeight: 210, borderRadius: 20 },
-  heroImage: { position: 'absolute', width: '120%', height: '120%', opacity: 0.78 },
-  heroIcon: { fontSize: 82 },
-  heroNote: { color: '#F8FAFC', fontSize: 14, fontWeight: '900', textAlign: 'center', backgroundColor: 'rgba(5,7,17,0.68)', borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8, overflow: 'hidden' },
-  wordSample: { flexDirection: 'row', justifyContent: 'center', gap: 8, flexWrap: 'wrap' },
-  wordTile: { width: 54, height: 54, borderRadius: 10, alignItems: 'center', justifyContent: 'center', shadowColor: '#000', shadowOpacity: 0.25, shadowRadius: 12, shadowOffset: { width: 0, height: 8 } },
-  wordTileText: { color: '#FFFFFF', fontSize: 28, fontWeight: '900' },
-  cardGrid: { flexDirection: 'column', gap: 12 },
-  section: { borderWidth: 1, borderColor: '#202B46', backgroundColor: '#0D1728', borderRadius: 16, padding: 16, gap: 8 },
-  sectionCompact: { flexBasis: '100%' },
-  sectionHeader: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  sectionBadge: { width: 38, height: 38, borderRadius: 12, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  sectionBadgeText: { fontSize: 12, fontWeight: '900' },
-  sectionTitle: { color: '#FFFFFF', fontSize: 18, fontWeight: '900' },
-  sectionBody: { color: '#C9D2E6', fontSize: 14, lineHeight: 21, fontWeight: '700' },
-  listItem: { color: '#DCE6F8', fontSize: 13, lineHeight: 20, fontWeight: '800' },
-  rulePanel: { borderWidth: 1, borderColor: '#2D3A59', backgroundColor: '#0B1324', borderRadius: 20, padding: 18, gap: 14 },
-  legendRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 12 },
-  legendGreen: { color: '#86EFAC', fontSize: 12, fontWeight: '900' },
-  legendYellow: { color: '#FDE68A', fontSize: 12, fontWeight: '900' },
-  legendDark: { color: '#CBD5E1', fontSize: 12, fontWeight: '900' },
-  footerHero: { display: 'none' },
-  footerHeroCompact: { flexDirection: 'column', alignItems: 'stretch', borderRadius: 20 },
-  footerLogoArt: { flex: 1, minHeight: 180 },
-  footerCopy: { flex: 1, gap: 10 },
-  footerTitle: { color: '#FFFFFF', fontSize: 25, lineHeight: 31, fontWeight: '900' },
-  footerText: { color: '#C6D1EA', fontSize: 16, fontWeight: '800' },
-  playButton: { alignSelf: 'flex-start', marginTop: 8, color: '#FFFFFF', backgroundColor: '#16A34A', borderRadius: 14, paddingHorizontal: 16, paddingVertical: 12, fontSize: 14, fontWeight: '900', textDecorationLine: 'none', overflow: 'hidden' },
-  footerNav: { display: 'none' },
-  copyright: { color: '#8792AA', fontSize: 12, fontWeight: '700' },
-  footerLinks: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
-  footerLink: { color: '#B8C2D8', fontSize: 12, fontWeight: '800', textDecorationLine: 'none' },
+  root: { flex: 1, backgroundColor: c.bg },
+  scroll: { paddingHorizontal: 16, paddingBottom: 28, alignItems: 'center' },
+  shell: { width: '100%', maxWidth: 1060 },
+  header: { minHeight: 76, gap: 10, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  brand: { minHeight: 50, flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 4, borderRadius: 9 },
+  logo: { width: 36, height: 36, borderRadius: 9, backgroundColor: c.mint, alignItems: 'center', justifyContent: 'center' },
+  logoText: { color: c.bg, fontSize: 22, fontWeight: '900' },
+  brandTitle: { color: c.ink, fontSize: 15, fontWeight: '800' },
+  brandCaption: { color: c.soft, fontSize: 9, letterSpacing: 1.7, fontWeight: '800', marginTop: 3 },
+  nav: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 7, rowGap: 3, paddingBottom: 14 },
+  navLink: { minHeight: 44, paddingHorizontal: 11, paddingVertical: 8, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
+  navText: { color: c.body, fontSize: 14, fontWeight: '700' },
+  navCurrent: { backgroundColor: c.deep },
+  navCurrentText: { color: c.mint },
+  play: { backgroundColor: c.mint, paddingHorizontal: 14 },
+  playText: { color: '#082417', fontWeight: '900' },
+  pressed: { opacity: 0.8 },
+  hero: { padding: 24, borderRadius: 20, borderWidth: 1, borderColor: c.line, backgroundColor: c.panel, marginBottom: 16 },
+  heroWide: { flexDirection: 'row', alignItems: 'center', gap: 30, padding: 35, minHeight: 240 },
+  heroText: { flex: 1, minWidth: 0 },
+  eyebrow: { color: c.mint, letterSpacing: 2.4, fontSize: 11, fontWeight: '900', marginBottom: 11 },
+  title: { color: c.ink, fontSize: 37, lineHeight: 43, fontWeight: '900', letterSpacing: -1.2 },
+  titleWide: { fontSize: 54, lineHeight: 57, letterSpacing: -2 },
+  description: { color: c.body, fontSize: 16, lineHeight: 24, marginTop: 11, maxWidth: 650 },
+  art: { minWidth: 235, padding: 16, borderWidth: 1, borderColor: c.line, borderRadius: 13, backgroundColor: c.bg, gap: 11 },
+  artTag: { color: c.soft, fontSize: 10, letterSpacing: 1.8, fontWeight: '800' },
+  artLine: { color: c.body, fontSize: 12, lineHeight: 17, maxWidth: 215 },
+  tiles: { flexDirection: 'row', gap: 6 },
+  tile: { width: 36, height: 36, borderRadius: 6, backgroundColor: c.tile, alignItems: 'center', justifyContent: 'center' },
+  tileBase: { backgroundColor: c.tile, borderWidth: 1, borderColor: c.soft },
+  tileGreen: { backgroundColor: c.mint },
+  tileGold: { backgroundColor: c.amber },
+  tileText: { fontSize: 17, fontWeight: '900', color: c.ink },
+  tileTextDark: { color: c.bg },
+  legend: { flexDirection: 'row', flexWrap: 'wrap', gap: 13, padding: 14, borderWidth: 1, borderColor: c.line, borderRadius: 12, marginBottom: 16 },
+  legendItem: { alignItems: 'center', flexDirection: 'row', gap: 7 },
+  legendSwatch: { width: 14, height: 14, borderRadius: 3 },
+  legendText: { color: c.body, fontSize: 13, fontWeight: '700' },
+  grid: { gap: 12 },
+  gridWide: { flexDirection: 'row', flexWrap: 'wrap' },
+  section: { backgroundColor: c.card, borderWidth: 1, borderColor: c.line, borderRadius: 14, padding: 17 },
+  sectionWide: { flexBasis: '47%', flexGrow: 1, minWidth: 0, padding: 22 },
+  sectionTop: { flexDirection: 'row', alignItems: 'center', gap: 9, marginBottom: 8 },
+  sectionNumber: { color: c.mint, backgroundColor: c.deep, borderRadius: 6, paddingHorizontal: 7, paddingVertical: 4, fontSize: 11, fontWeight: '900' },
+  sectionTitle: { color: c.ink, fontSize: 18, fontWeight: '800', flexShrink: 1 },
+  sectionBody: { color: c.body, fontSize: 15, lineHeight: 23, maxWidth: 760 },
+  item: { flexDirection: 'row', gap: 7, marginTop: 6 },
+  itemMark: { color: c.mint, fontSize: 15, fontWeight: '900' },
+  itemText: { color: c.body, fontSize: 14, lineHeight: 21, flex: 1 },
+  bottomCta: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: 18, marginTop: 16, borderWidth: 1, borderColor: c.line, borderRadius: 14, backgroundColor: c.panel },
+  bottomCopy: { flexShrink: 1, paddingRight: 5 },
+  bottomTitle: { color: c.ink, fontSize: 17, fontWeight: '900' },
+  bottomText: { color: c.body, fontSize: 14, lineHeight: 20, marginTop: 3 },
+  footer: { borderTopWidth: 1, borderColor: c.line, marginTop: 25, paddingTop: 16, gap: 5 },
+  footerText: { color: c.soft, fontSize: 10, fontWeight: '900', letterSpacing: 1.55 },
+  footerNav: { flexDirection: 'row', flexWrap: 'wrap', rowGap: 2, columnGap: 3, marginLeft: -10 },
 });

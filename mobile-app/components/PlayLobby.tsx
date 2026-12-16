@@ -4,6 +4,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 type PlayLobbyProps = {
   wide: boolean;
+  light?: boolean;
   dailyStreak: number;
   dailyPending: boolean;
   onSolo: () => void;
@@ -21,9 +22,10 @@ const SAMPLE = [
   { word: 'BLADE', tones: ['match', 'match', 'match', 'match', 'match'] },
 ] as const;
 
-function LobbyButton({label, caption, marker, onPress, accent = false}: {
-  label: string; caption: string; marker: string; onPress: () => void; accent?: boolean;
+function LobbyButton({label, caption, marker, onPress, accent = false, theme}: {
+  label: string; caption: string; marker: string; onPress: () => void; accent?: boolean; theme: typeof darkStyles;
 }) {
+  const css = theme;
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityHint={caption}
       onPress={onPress} style={({pressed}) => [css.action, accent && css.actionPrimary, pressed && css.pressed]}>
@@ -40,8 +42,9 @@ function LobbyButton({label, caption, marker, onPress, accent = false}: {
 }
 
 export const PlayLobby = memo(function PlayLobby({
-  wide, dailyStreak, dailyPending, onSolo, onDaily, onParty, onFriends, onRanks, onHelp, onSettings,
+  wide, light, dailyStreak, dailyPending, onSolo, onDaily, onParty, onFriends, onRanks, onHelp, onSettings,
 }: PlayLobbyProps) {
+  const css = light ? lightStyles : darkStyles;
   return (
     <View style={css.shell}>
       <View style={[css.nav, !wide && css.navMobile]}>
@@ -79,8 +82,8 @@ export const PlayLobby = memo(function PlayLobby({
           </Text>
           <Text style={css.lede}>A new five-letter puzzle whenever you want. Play solo, take on the daily word, or invite friends with a room code.</Text>
           <View style={css.actions}>
-            <LobbyButton label="Play solo" caption="Unlimited practice · four difficulty levels" marker="01" onPress={onSolo} accent />
-            <LobbyButton label="Play with friends" caption="Create a room or join with a code" marker="02" onPress={onParty} />
+            <LobbyButton theme={css} label="Play solo" caption="Unlimited practice · four difficulty levels" marker="01" onPress={onSolo} accent />
+            <LobbyButton theme={css} label="Play with friends" caption="Create a room or join with a code" marker="02" onPress={onParty} />
           </View>
         </View>
         {wide && (
@@ -142,47 +145,47 @@ export const PlayLobby = memo(function PlayLobby({
   );
 });
 
-const css = StyleSheet.create({
+const createLobbyStyles = (light = false) => StyleSheet.create({
   shell: { alignSelf:'center', width:'100%', maxWidth:1120, gap:14 },
   nav: { minHeight:62, flexDirection:'row', alignItems:'center', justifyContent:'space-between', gap:12, paddingHorizontal:8 },
   navMobile: { alignItems:'flex-start', flexDirection:'column', gap:5 },
   brand: { flexDirection:'row', alignItems:'center', gap:10 },
   mark: { width:42, height:42, borderRadius:12, backgroundColor:'#9BF0B0', alignItems:'center', justifyContent:'center', transform:[{rotate:'-6deg'}] },
   markText: { fontSize:24, fontWeight:'900', color:'#10291A' },
-  brandName: { color:'#F3FAF5', fontSize:20, fontWeight:'900', letterSpacing:-0.5 },
-  brandSub: { color:'#B9CFC2', fontSize:9, fontWeight:'800', letterSpacing:1.5 },
+  brandName: { color:(light ? '#193023' : '#F3FAF5'), fontSize:20, fontWeight:'900', letterSpacing:-0.5 },
+  brandSub: { color:(light ? '#526F61' : '#B9CFC2'), fontSize:9, fontWeight:'800', letterSpacing:1.5 },
   links: { flexDirection:'row', flexWrap:'wrap', alignItems:'center', gap:4 },
   linksMobile: { marginLeft:-8 },
   navButton: { minHeight:44, justifyContent:'center', paddingHorizontal:8, borderRadius:8 },
-  navText: { color:'#C9DBD0', fontSize:13, fontWeight:'700' },
-  hero: { borderRadius:24, borderWidth:1, borderColor:'#2D4A3C', backgroundColor:'#122820', padding:18, gap:22 },
+  navText: { color:(light ? '#294C3B' : '#C9DBD0'), fontSize:13, fontWeight:'700' },
+  hero: { borderRadius:24, borderWidth:1, borderColor:(light ? '#C5DACE' : '#2D4A3C'), backgroundColor:(light ? '#E6F4EB' : '#122820'), padding:18, gap:22 },
   heroWide: { flexDirection:'row', alignItems:'stretch', padding:32, gap:30 },
   heroCopy: { flexGrow:1, flexShrink:1, minWidth:0, justifyContent:'center' },
-  badge: { alignSelf:'flex-start', flexDirection:'row', alignItems:'center', gap:6, minHeight:26, borderRadius:15, backgroundColor:'#213A2E', paddingHorizontal:9, paddingVertical:5 },
+  badge: { alignSelf:'flex-start', flexDirection:'row', alignItems:'center', gap:6, minHeight:26, borderRadius:15, backgroundColor:(light ? '#D0E8D9' : '#213A2E'), paddingHorizontal:9, paddingVertical:5 },
   badgeDot: { width:6, height:6, borderRadius:3, backgroundColor:'#9BF0B0' },
-  badgeText: { color:'#C5E8CD', fontSize:9, fontWeight:'800', letterSpacing:0.75 },
-  headline: { color:'#F3FAF5', fontSize:37, lineHeight:42, fontWeight:'900', letterSpacing:-1.25, marginTop:12 },
+  badgeText: { color:(light ? '#25583B' : '#C5E8CD'), fontSize:9, fontWeight:'800', letterSpacing:0.75 },
+  headline: { color:(light ? '#193023' : '#F3FAF5'), fontSize:37, lineHeight:42, fontWeight:'900', letterSpacing:-1.25, marginTop:12 },
   headlineWide: { fontSize:66, lineHeight:69, letterSpacing:-3 },
-  accentInk: { color:'#9BF0B0' },
-  lede: { color:'#C1D3C8', maxWidth:440, fontSize:15, lineHeight:23, marginTop:10 },
+  accentInk: { color:light ? '#226B44' : '#9BF0B0' },
+  lede: { color:(light ? '#355947' : '#C1D3C8'), maxWidth:440, fontSize:15, lineHeight:23, marginTop:10 },
   actions: { marginTop:18, gap:8 },
-  action: { minHeight:60, flexDirection:'row', alignItems:'center', gap:10, backgroundColor:'#233B30', borderWidth:1, borderColor:'#466154', borderRadius:14, padding:9 },
+  action: { minHeight:60, flexDirection:'row', alignItems:'center', gap:10, backgroundColor:(light ? '#F8FFF9' : '#233B30'), borderWidth:1, borderColor:(light ? '#ABCBB8' : '#466154'), borderRadius:14, padding:9 },
   actionPrimary: { backgroundColor:'#9BF0B0', borderColor:'#9BF0B0' },
   pressed: { opacity:0.80 },
-  actionMarker: { width:34, height:34, alignItems:'center', justifyContent:'center', backgroundColor:'#344F41', borderRadius:9 },
+  actionMarker: { width:34, height:34, alignItems:'center', justifyContent:'center', backgroundColor:(light ? '#D8EEDF' : '#344F41'), borderRadius:9 },
   actionMarkerPrimary: { backgroundColor:'#C5F6CF' },
-  markerText: { color:'#E4F9E8', fontSize:12, fontWeight:'900' },
+  markerText: { color:(light ? '#204A32' : '#E4F9E8'), fontSize:12, fontWeight:'900' },
   markerPrimaryText: { color:'#173521' },
   actionCopy: { flex:1 },
-  actionTitle: { color:'#F4FBF6', fontSize:16, fontWeight:'900' },
-  actionCaption: { color:'#C2D4CA', fontSize:12, lineHeight:16, marginTop:2 },
+  actionTitle: { color:(light ? '#183823' : '#F4FBF6'), fontSize:16, fontWeight:'900' },
+  actionCaption: { color:(light ? '#42624F' : '#C2D4CA'), fontSize:12, lineHeight:16, marginTop:2 },
   primaryInk: { color:'#112619' },
   primaryCaption: { color:'#2E513A' },
-  arrow: { color:'#BFE6CA', fontSize:21, fontWeight:'700', marginRight:4 },
-  art: { width:'39%', minWidth:270, borderWidth:1, borderColor:'#365647', backgroundColor:'#1A3228', alignItems:'center', justifyContent:'space-between', borderRadius:20, padding:16, gap:20 },
+  arrow: { color:(light ? '#2A6744' : '#BFE6CA'), fontSize:21, fontWeight:'700', marginRight:4 },
+  art: { width:'39%', minWidth:270, borderWidth:1, borderColor:(light ? '#B8D5C4' : '#365647'), backgroundColor:(light ? '#D4EADC' : '#1A3228'), alignItems:'center', justifyContent:'space-between', borderRadius:20, padding:16, gap:20 },
   artHeader: { flexDirection:'row', justifyContent:'space-between', alignItems:'center', alignSelf:'stretch' },
-  artNumber: { color:'#BAD0C2', fontSize:11, fontWeight:'800', letterSpacing:1.4 },
-  artTag: { color:'#DCECE1', backgroundColor:'#324C3F', paddingHorizontal:8, paddingVertical:5, borderRadius:10, overflow:'hidden', fontSize:10, fontWeight:'800', letterSpacing:0.8 },
+  artNumber: { color:(light ? '#315647' : '#BAD0C2'), fontSize:11, fontWeight:'800', letterSpacing:1.4 },
+  artTag: { color:(light ? '#254C35' : '#DCECE1'), backgroundColor:(light ? '#BBDCC8' : '#324C3F'), paddingHorizontal:8, paddingVertical:5, borderRadius:10, overflow:'hidden', fontSize:10, fontWeight:'800', letterSpacing:0.8 },
   board: { gap:6 },
   tileRow: { flexDirection:'row', gap:6 },
   tile: { width:44, height:44, alignItems:'center', justifyContent:'center', borderRadius:8, borderWidth:1 },
@@ -190,21 +193,24 @@ const css = StyleSheet.create({
   near: { backgroundColor:'#F5CD74', borderColor:'#F5CD74' },
   match: { backgroundColor:'#9BF0B0', borderColor:'#9BF0B0' },
   tileText: { color:'#F5FBF7', fontSize:22, fontWeight:'900' },
-  artFoot: { color:'#C6DACC', fontSize:12, fontWeight:'600', textAlign:'center' },
+  artFoot: { color:(light ? '#305542' : '#C6DACC'), fontSize:12, fontWeight:'600', textAlign:'center' },
   extras: { gap:8 },
   extrasWide: { flexDirection:'row', gap:14 },
-  extraCard: { flex:1, minHeight:78, borderWidth:1, borderColor:'#2D4539', borderRadius:17, backgroundColor:'#162821', padding:12, gap:12, flexDirection:'row', alignItems:'center' },
+  extraCard: { flex:1, minHeight:78, borderWidth:1, borderColor:(light ? '#C5D8CB' : '#2D4539'), borderRadius:17, backgroundColor:(light ? '#F8FFF9' : '#162821'), padding:12, gap:12, flexDirection:'row', alignItems:'center' },
   extraIcon: { width:40, height:40, borderRadius:10, alignItems:'center', justifyContent:'center' },
-  amberIcon: { backgroundColor:'#433620' },
-  amberInk: { color:'#F5CD74', fontWeight:'900', fontSize:19 },
-  lavenderIcon: { backgroundColor:'#362B48' },
-  lavenderInk: { color:'#DDC9FF', fontWeight:'900', fontSize:19 },
+  amberIcon: { backgroundColor:(light ? '#F6E5B1' : '#433620') },
+  amberInk: { color:light ? '#74510C' : '#F5CD74', fontWeight:'900', fontSize:19 },
+  lavenderIcon: { backgroundColor:(light ? '#E8DDF9' : '#362B48') },
+  lavenderInk: { color:(light ? '#5B3886' : '#DDC9FF'), fontWeight:'900', fontSize:19 },
   extraCopy: { flex:1 },
-  extraMark: { color:'#B8CBBD', letterSpacing:0.95, fontSize:9, fontWeight:'800' },
-  extraTitle: { color:'#F4FBF6', fontSize:16, fontWeight:'900', marginTop:2 },
-  extraCaption: { color:'#BCD0C3', fontSize:12, lineHeight:16, marginTop:2 },
+  extraMark: { color:(light ? '#456956' : '#B8CBBD'), letterSpacing:0.95, fontSize:9, fontWeight:'800' },
+  extraTitle: { color:(light ? '#183823' : '#F4FBF6'), fontSize:16, fontWeight:'900', marginTop:2 },
+  extraCaption: { color:(light ? '#385947' : '#BCD0C3'), fontSize:12, lineHeight:16, marginTop:2 },
   footer: { flexDirection:'row', justifyContent:'space-between', gap:7, flexWrap:'wrap', alignItems:'center', paddingHorizontal:6, paddingVertical:2 },
-  footerBrand: { color:'#AFC2B6', letterSpacing:1, fontSize:9, fontWeight:'800' },
+  footerBrand: { color:(light ? '#456956' : '#AFC2B6'), letterSpacing:1, fontSize:9, fontWeight:'800' },
   footerLinks: { flexDirection:'row', flexWrap:'wrap', gap:13 },
-  footerLink: { color:'#C0D2C6', fontSize:12, fontWeight:'700', paddingVertical:10, textDecorationLine:'underline' },
+  footerLink: { color:(light ? '#2B5740' : '#C0D2C6'), fontSize:12, fontWeight:'700', paddingVertical:10, textDecorationLine:'underline' },
 });
+
+const darkStyles = createLobbyStyles();
+const lightStyles = createLobbyStyles(true);

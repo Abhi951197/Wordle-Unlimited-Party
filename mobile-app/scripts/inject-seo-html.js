@@ -97,86 +97,108 @@ const pages = [
   },
   {
     files: ['how-to-play.html'],
-    label: 'How to play Wordle Unlimited Party',
     html: String.raw`
-<main id="seo-content" class="seo-content" aria-label="How to play Wordle Unlimited Party">
-  <header class="seo-hero">
-    <h1>How to Play Wordle Unlimited Party</h1>
-    <p>Learn how to play Wordle Unlimited Party, read color clues, use hints, and play solo or multiplayer word games online.</p>
-  </header>
-  <section><h2>Basic Rules</h2><p>Guess the hidden five-letter word before you run out of guesses. Green letters are correct, yellow letters are in the word but placed differently, and dark letters are not in the answer.</p></section>
-  <section><h2>Solo Mode</h2><p>Solo mode is a classic unlimited Wordle experience with difficulty levels and statistics.</p></section>
-  <section><h2>Party Mode</h2><p>Party mode lets friends join the same room, play on shared or individual boards.</p></section>
+<main id="seo-content" class="seo-content" aria-label="How to Play Wordle Unlimited Party">
+  <nav aria-label="Game navigation">
+    <a href="/">Play</a> <a href="/how-to-play">Guide</a> <a href="/features">Features</a> <a href="/leaderboard">Rankings</a>
+  </nav>
+  <header class="seo-hero"><h1>How to Play Wordle Unlimited Party</h1><p>Learn the clues, choose what to play, and make your next guess count.</p></header>
+  <section><h2>Start with five letters</h2><p>Enter a valid five-letter word, then submit it. Each tile shows what you learned. A correct letter can still be in the wrong position.</p></section>
+  <section><h2>Use the clues</h2><p>Use green letters in the same positions and try yellow letters elsewhere. With repeated letters, the clues also reflect how many copies are in the answer.</p></section>
+  <section><h2>Choose your mode</h2><p>Start a solo puzzle, try the daily word, or share a room code with friends. In a party room you can solve together on a shared board or play individual boards.</p></section>
+  <section><h2>Learn from the answer</h2><p>Try a hint if you get stuck. After the puzzle, check the answer and its meaning. Higher difficulties restrict guesses or give you fewer tries.</p></section>
+  <footer><a href="/contact">Feedback</a> <a href="/terms">Terms</a> <a href="/privacy">Privacy</a></footer>
 </main>`,
   },
   {
     files: ['features.html'],
-    label: 'Wordle Unlimited Party features',
     html: String.raw`
-<main id="seo-content" class="seo-content" aria-label="Wordle Unlimited Party features">
-  <header class="seo-hero"><h1>Wordle Unlimited Party Features</h1><p>Explore multiplayer rooms, shared boards, hints, meanings, statistics, and difficulty levels.</p></header>
-  <section><h2>Multiplayer Rooms</h2><p>Create a room, share a code or invite link, and play Wordle online with friends from different devices.</p></section>
-  <section><h2>Shared and Individual Boards</h2><p>Use shared boards to solve together or individual boards while staying in the same party room.</p></section>
-  <section><h2>Learning Tools</h2><p>Hints, answer meanings, statistics, and difficulty levels help casual and serious word game players.</p></section>
+<main id="seo-content" class="seo-content" aria-label="Features">
+  <nav aria-label="Game navigation">
+    <a href="/">Play</a> <a href="/how-to-play">Guide</a> <a href="/features">Features</a> <a href="/leaderboard">Rankings</a>
+  </nav>
+  <header class="seo-hero"><h1>Features</h1><p>Unlimited solo puzzles, a daily word, and party rooms you can share with friends.</p></header>
+  <section><h2>Solo or daily</h2><p>Start a fresh puzzle whenever you like, or choose the daily word for one shared challenge.</p></section>
+  <section><h2>Rooms by code or link</h2><p>Create a room, then send friends the code or invite link. They can join in their browser without installing anything.</p></section>
+  <section><h2>Shared or individual boards</h2><p>Solve one board together or let everyone guess on their own board while staying in the same room.</p></section>
+  <section><h2>More than a green square</h2><p>Choose a difficulty, use a hint when you need one, and read the answer’s meaning after the puzzle.</p></section>
+  <footer><a href="/contact">Feedback</a> <a href="/terms">Terms</a> <a href="/privacy">Privacy</a></footer>
 </main>`,
   },
   {
     files: ['leaderboard.html'],
-    label: 'Wordle Unlimited Party leaderboard',
     html: String.raw`
-<main id="seo-content" class="seo-content" aria-label="Wordle Unlimited Party leaderboard">
-  <header class="seo-hero"><h1>Wordle Unlimited Party Leaderboard</h1><p>Compete on a no-login Wordle leaderboard with unique usernames, difficulty rankings, streaks, win rates, and transparent scoring rules.</p></header>
-  <section><h2>No-Login Rankings</h2><p>Players choose a unique public username once and can appear on global rankings without creating an account.</p></section>
-  <section><h2>Scoring Rules</h2><p>Wins earn base points by difficulty, plus efficiency and no-hint bonuses. Hint-assisted games still count but receive a smaller score.</p></section>
-  <section><h2>Difficulty Tabs</h2><p>Overall, Easy, Moderate, Difficult, and Prodigy leaderboards help players compare fairly.</p></section>
+<main id="seo-content" class="seo-content" aria-label="Leaderboard">
+  <nav aria-label="Game navigation">
+    <a href="/">Play</a> <a href="/how-to-play">Guide</a> <a href="/features">Features</a> <a href="/leaderboard">Rankings</a>
+  </nav>
+  <header class="seo-hero"><h1>Leaderboard</h1><p>See who’s leading this week or all time, and learn how wins turn into points.</p></header>
+  <section><h2>How to get ranked</h2><p>Choose a public username in the game, then complete puzzles. No account login is required; your profile is remembered on this device.</p></section>
+  <section><h2>How scoring works</h2><p>Wins earn base points by difficulty, plus efficiency and no-hint bonuses. Hint-assisted games still count but may earn less.</p></section>
+  <footer><a href="/contact">Feedback</a> <a href="/terms">Terms</a> <a href="/privacy">Privacy</a></footer>
 </main>`,
   },
   {
     files: ['privacy.html'],
-    label: 'Wordle Unlimited Party privacy policy',
     html: String.raw`
-<main id="seo-content" class="seo-content" aria-label="Wordle Unlimited Party privacy policy">
-  <header class="seo-hero"><h1>Privacy Policy</h1><p>Learn how Wordle Unlimited Party uses gameplay data, room information, analytics, voice chat, and local storage.</p></header>
-  <section><h2>Gameplay Data</h2><p>The app uses guesses, room codes, player names, emoji choices, difficulty, and statistics to run the game.</p></section>
-  <section><h2>Local Storage</h2><p>Recent rooms, settings, and statistics may be stored on your device.</p></section>
-  <section><h2>Voice Chat</h2><p>Voice chat is optional and microphone access is requested only when you choose to join voice.</p></section>
+<main id="seo-content" class="seo-content" aria-label="Privacy Policy">
+  <nav aria-label="Game navigation">
+    <a href="/">Play</a> <a href="/how-to-play">Guide</a> <a href="/features">Features</a> <a href="/leaderboard">Rankings</a>
+  </nav>
+  <header class="seo-hero"><h1>Privacy Policy</h1><p>How the game uses gameplay data, room information, analytics, and local storage.</p></header>
+  <section><h2>Information we use</h2><p>The app uses basic gameplay information such as guesses, room codes, player names, selected emoji, difficulty, and statistics to run the game.</p></section>
+  <section><h2>Local storage</h2><p>Recent rooms, settings, and statistics may be stored on your device so the app can remember your preferences.</p></section>
+  <section><h2>Analytics and hosting</h2><p>The website may use Vercel Analytics and hosting logs to understand visits, performance, and errors. These tools help improve the app.</p></section>
+  <section><h2>Microphone access</h2><p>Voice is not currently available on the live game. Where voice is offered, it uses LiveKit and the app requests microphone access only when you choose to join voice.</p></section>
+  <footer><a href="/contact">Feedback</a> <a href="/terms">Terms</a> <a href="/privacy">Privacy</a></footer>
 </main>`,
   },
   {
     files: ['terms.html'],
-    label: 'Wordle Unlimited Party terms of use',
     html: String.raw`
-<main id="seo-content" class="seo-content" aria-label="Wordle Unlimited Party terms of use">
-  <header class="seo-hero"><h1>Terms of Use</h1><p>Read the terms for playing Wordle Unlimited Party, using party rooms, voice chat, and online word game features.</p></header>
-  <section><h2>Use of the App</h2><p>Wordle Unlimited Party is an online word game for entertainment and learning.</p></section>
-  <section><h2>Player Conduct</h2><p>Use respectful names, chat messages, and voice communication. Do not spam or disrupt rooms.</p></section>
-  <section><h2>Availability</h2><p>Rooms and sessions are best-effort features and may reset during maintenance or deployments.</p></section>
+<main id="seo-content" class="seo-content" aria-label="Terms of Use">
+  <nav aria-label="Game navigation">
+    <a href="/">Play</a> <a href="/how-to-play">Guide</a> <a href="/features">Features</a> <a href="/leaderboard">Rankings</a>
+  </nav>
+  <header class="seo-hero"><h1>Terms of Use</h1><p>The terms for playing solo or with friends, using party rooms, and playing fairly.</p></header>
+  <section><h2>Use of the app</h2><p>Wordle Unlimited Party is provided as an online word game for entertainment and learning. You may play solo or with friends in party rooms.</p></section>
+  <section><h2>Player conduct</h2><p>Use respectful names and messages in party rooms and, if voice is available, respectful communication there too. Do not abuse rooms, spam, or disrupt other players.</p></section>
+  <section><h2>Availability</h2><p>The app may change, go offline, or reset in-memory rooms during maintenance, deployments, or hosting interruptions.</p></section>
+  <section><h2>No warranty</h2><p>The game is provided as-is. Statistics, rooms, and voice sessions, where available, are best-effort features and may not always be available.</p></section>
+  <footer><a href="/contact">Feedback</a> <a href="/terms">Terms</a> <a href="/privacy">Privacy</a></footer>
 </main>`,
   },
   {
     files: ['contact.html'],
-    label: 'Contact Wordle Unlimited Party',
     html: String.raw`
-<main id="seo-content" class="seo-content" aria-label="Contact Wordle Unlimited Party">
-  <header class="seo-hero"><h1>Contact Wordle Unlimited Party</h1><p>Send feedback, bug reports, SEO questions, and multiplayer word game improvement ideas.</p></header>
-  <section><h2>Feedback</h2><p>Share feedback about gameplay, multiplayer rooms, voice chat, hints, design, or mobile responsiveness.</p></section>
-  <section><h2>Bug Reports</h2><p>Include your device, browser, room mode, and the action that caused the issue.</p></section>
-  <section><h2>Search and Indexing</h2><p>This page helps users and search engines find project contact information without running the game UI first.</p></section>
+<main id="seo-content" class="seo-content" aria-label="Contact">
+  <nav aria-label="Game navigation">
+    <a href="/">Play</a> <a href="/how-to-play">Guide</a> <a href="/features">Features</a> <a href="/leaderboard">Rankings</a>
+  </nav>
+  <header class="seo-hero"><h1>Contact</h1><p>A guide to reporting a bug or sharing an idea about Wordle Unlimited Party.</p></header>
+  <section><h2>What should be better?</h2><p>Tell the person who shared the game with you what felt confusing or what you expected to happen. A specific example is more useful than a general rating.</p></section>
+  <section><h2>What to include in a bug report</h2><p>Include your device, browser, game mode, the steps leading up to the issue, and what you expected. A screenshot can help.</p></section>
+  <section><h2>Keep private details out</h2><p>Leave sign-in information, private chat, and active room codes out of screenshots or feedback you share publicly.</p></section>
+  <footer><a href="/contact">Feedback</a> <a href="/terms">Terms</a> <a href="/privacy">Privacy</a></footer>
 </main>`,
   },
 ];
 
 const seoStyle = String.raw`
 <style id="seo-content-style">
-  .seo-content{box-sizing:border-box;background:#071018;color:#e5edf6;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;line-height:1.55;padding:32px 20px;max-width:960px;margin:0 auto}
+  .seo-content{box-sizing:border-box;background:#071610;color:#f0fff6;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;line-height:1.6;padding:24px 16px;max-width:1060px;margin:0 auto}
   .seo-content *{box-sizing:border-box}
-  .seo-content h1{font-size:40px;line-height:1.05;margin:0 0 12px;font-weight:900;color:#f8fafc}
-  .seo-content h2{font-size:22px;margin:28px 0 8px;font-weight:900;color:#22c55e}
-  .seo-content p{font-size:16px;margin:0 0 10px;color:#cbd5e1}
-  .seo-content a{color:#60a5fa;font-weight:800}
-  .seo-content ul{margin:8px 0 0;padding-left:22px;color:#cbd5e1}
+  .seo-content h1{font-size:clamp(32px,6vw,56px);line-height:1.08;margin:0 0 12px;font-weight:850;letter-spacing:-.035em}
+  .seo-content h2{font-size:19px;margin:0 0 7px;font-weight:800}
+  .seo-content p{font-size:16px;margin:0 0 7px;color:#c3dbcd}
+  .seo-content nav,.seo-content footer{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+  .seo-content footer{margin:14px 0 0}
+  .seo-content a{display:inline-block;color:#a5f5c1;font-weight:760;padding:8px 10px}
+  .seo-content a:focus-visible{outline:2px solid #a5f5c1;outline-offset:2px}
+  .seo-content ul{margin:8px 0 0;padding-left:22px;color:#c3dbcd}
   .seo-content li{margin:6px 0}
-  .seo-hero{border-bottom:1px solid #1f2937;padding-bottom:22px;margin-bottom:18px}
+  .seo-content section,.seo-hero{background:#10281f;border:1px solid #29463a;padding:17px;border-radius:14px;margin-bottom:12px}
+  .seo-hero{padding:24px;border-radius:20px}
   .js-ready .seo-content{display:none}
 </style>`;
 
@@ -208,3 +230,7 @@ for (const page of pages) {
     console.log(`Injected semantic SEO HTML into ${relativeFile}`);
   }
 }
+
+// Vercel's static 404 handler expects this name. Keep Expo's output as well.
+const expoNotFound = path.join(DIST_DIR, '+not-found.html');
+if (fs.existsSync(expoNotFound)) fs.copyFileSync(expoNotFound, path.join(DIST_DIR, '404.html'));
