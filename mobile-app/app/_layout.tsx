@@ -14,7 +14,7 @@ export const unstable_settings = {
 
 const SITE_URL = 'https://wordle-unlimited-party.vercel.app';
 const SITE_TITLE = 'Wordle Unlimited Party – Multiplayer Word Game';
-const SITE_DESCRIPTION = 'Play Wordle Unlimited Party online with friends. Enjoy unlimited puzzles, real-time multiplayer, voice chat, hints, and multiple difficulty levels for free.';
+const SITE_DESCRIPTION = 'Play unlimited Wordle with friends. Create a room, share a code, and solve on a shared board or play on your own.';
 
 const websiteStructuredData = {
   '@context': 'https://schema.org',
@@ -41,7 +41,6 @@ const appStructuredData = {
     'Unlimited Wordle puzzles',
     'Solo and party modes',
     'Real-time multiplayer boards',
-    'Live voice chat',
     'Difficulty levels',
     'Hints and answer meanings',
   ],
@@ -63,7 +62,7 @@ export default function RootLayout() {
           <link rel="icon" type="image/png" href="/favicon.png" />
           <link rel="apple-touch-icon" href="/favicon.png" />
           <link rel="manifest" href="/site.webmanifest" />
-          <meta name="keywords" content="wordle unlimited, wordle multiplayer, word game online, play wordle with friends, wordle party, voice chat word game" />
+          <meta name="keywords" content="wordle unlimited, wordle multiplayer, word game online, play wordle with friends, wordle party" />
           <meta property="og:type" content="website" />
           <meta property="og:title" content={SITE_TITLE} />
           <meta property="og:description" content={SITE_DESCRIPTION} />

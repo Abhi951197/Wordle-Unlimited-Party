@@ -1,9 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Link } from 'expo-router';
 import {
   ActivityIndicator,
   Modal,
-  Image,
   Platform,
   SafeAreaView,
   ScrollView,
@@ -20,6 +18,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { Keyboard } from '@/components/Keyboard';
+import { PlayLobby } from '@/components/PlayLobby';
 import { VoiceControls } from '@/components/VoiceControls';
 import { WordGrid } from '@/components/WordGrid';
 import { AchievementProgress, ActiveBoard, AnswerInfo, ChatMessage, FriendPlayer, HintState, LeaderboardEntry, LeaderboardResponse, PublicPlayer, PublicProfile, PublicStatsScope, useGameState } from '@/store/GameState';
@@ -143,6 +142,9 @@ export default function GameScreen() {
   const [recentWarning, setRecentWarning] = useState('');
   const [gridSize, setGridSize] = useState({ width: 0, height: 0 });
   const [joinCode, setJoinCode] = useState('');
+  const [gameRequest, setGameRequest] = useState<'solo' | 'daily' | null>(null);
+  const [partyRequest, setPartyRequest] = useState<'create' | 'join' | null>(null);
+  const [inviteFeedback, setInviteFeedback] = useState('');
   const [chatInput, setChatInput] = useState('');
   const [recentRooms, setRecentRooms] = useState<RecentRoom[]>([]);
   const [settings, setSettings] = useState<AppSettings>({ sound: true, vibration: true, voiceChat: true, defaultDifficulty: 'easy', theme: 'dark' });
@@ -187,14 +189,10 @@ export default function GameScreen() {
   }, [friendsState?.outgoing_party_invites?.length, pendingInviteUserId, pendingInviteStartedAt]);
 
   useEffect(() => {
-    if (!sessionId && gameStatus === 'playing') startGame(difficulty);
-  }, []);
-
-  useEffect(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined') return;
     const roomParam = new URLSearchParams(window.location.search).get('room');
     if (!roomParam) return;
-    setJoinCode(roomParam.toUpperCase());
+    setJoinCode(roomParam.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6));
     if (!roomId) {
       setSelectedMode('party');
       setView('party');
@@ -258,11 +256,13 @@ export default function GameScreen() {
   useEffect(() => {
     if (Platform.OS !== 'web') return;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if ((view !== 'solo' && view !== 'party') || gameStatus !== 'playing') return;
+      if ((view !== 'solo' && !(view === 'party' && roomId)) || gameStatus !== 'playing') return;
+      if (event.isComposing || event.defaultPrevented || !sessionId) return;
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
       const tagName = target?.tagName?.toLowerCase();
-      if (tagName === 'input' || tagName === 'textarea' || target?.isContentEditable) return;
+      if (tagName === 'input' || tagName === 'textarea' || tagName === 'select' || target?.isContentEditable) return;
+      if (event.key === 'Enter' && (tagName === 'button' || tagName === 'a' || target?.closest('[role=button], [role=link]'))) return;
       if (event.key === 'Backspace') {
         event.preventDefault();
         playFeedback('delete');
@@ -279,13 +279,13 @@ export default function GameScreen() {
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [view, gameStatus, settings.sound, settings.vibration, addLetter, removeLetter, submitGuess]);
+  }, [view, roomId, sessionId, gameStatus, settings.sound, settings.vibration, addLetter, removeLetter, submitGuess]);
 
   const activeMeta = DIFF_META[difficulty] ?? DIFF_META.easy;
   const shareFromMe = shareRequest?.from_player_id === playerId;
   const hasShareForMe = !!shareRequest && !shareFromMe;
 
-  const featureLine = useMemo(() => ['Solo & Party Mode', 'Voice Chat', 'Real-time Sync', 'Multiple Difficulties'], []);
+  const featureLine = useMemo(() => ['Solo & Party Mode', 'Daily Puzzle', 'Room Codes', 'Multiple Difficulties'], []);
 
   const saveRecentRoom = async (nextRoomId: string, name: string) => {
     const next: RecentRoom = { roomId: nextRoomId, name: name.trim() || 'My Room', joinedAt: new Date().toISOString() };
@@ -468,10 +468,18 @@ export default function GameScreen() {
     return `Room code: ${roomId}`;
   };
 
-  const copyRoom = async () => {
+  const copyRoom = async (kind: 'code' | 'link') => {
     if (!roomId) return;
-    if (Platform.OS === 'web' && typeof navigator !== 'undefined') {
-      await navigator.clipboard?.writeText(getInviteLink());
+    const value = kind === 'code' ? roomId : getInviteLink();
+    try {
+      if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard) {
+        await navigator.clipboard.writeText(value);
+        setInviteFeedback(kind === 'code' ? 'Room code copied.' : 'Invite link copied.');
+      } else {
+        await Share.share({ title: 'Wordle Unlimited Party', message: value });
+      }
+    } catch {
+      setInviteFeedback('Could not copy. You can share or select the displayed code.');
     }
   };
 
@@ -480,16 +488,18 @@ export default function GameScreen() {
     trackEvent('Room Invite Shared', { room_id: roomId });
     const inviteLink = getInviteLink();
     const message = `Join my Wordle Unlimited party room ${roomId}: ${inviteLink}`;
-    if (Platform.OS === 'web' && typeof navigator !== 'undefined') {
-      const webNavigator = navigator as Navigator & { share?: (data: { title?: string; text?: string; url?: string }) => Promise<void> };
-      if (webNavigator.share) {
-        await webNavigator.share({ title: 'Wordle Unlimited Party', text: `Join room ${roomId}`, url: inviteLink });
-        return;
+    try {
+      if (Platform.OS === 'web' && typeof navigator !== 'undefined') {
+        if (navigator.share) await navigator.share({ title: 'Wordle Unlimited Party', text: `Join room ${roomId}`, url: inviteLink });
+        else await copyRoom('link');
+      } else {
+        await Share.share({ title: 'Wordle Unlimited Party', message });
       }
-      await navigator.clipboard?.writeText(message);
-      return;
+    } catch (error) {
+      if ((error as { name?: string })?.name !== 'AbortError') {
+        setInviteFeedback('Sharing did not open. You can copy the invite instead.');
+      }
     }
-    await Share.share({ title: 'Wordle Unlimited Party', message });
   };
 
   const chooseMode = (mode: PlayMode) => {
@@ -500,58 +510,82 @@ export default function GameScreen() {
   };
 
   const chooseDailyMode = async () => {
+    if (gameRequest) return;
     trackEvent('Mode Selected', { mode: 'daily' });
-    if (!leaderboardProfile && !ensureLeaderboardProfile()) return;
     if (roomId) leaveRoom();
-    await startDailyGame();
-    setSelectedMode('solo');
-    setView('solo');
+    setGameRequest('daily');
+    try {
+      await startDailyGame();
+      setSelectedMode('solo');
+      setView('solo');
+    } finally {
+      setGameRequest(null);
+    }
   };
 
   const startSelectedDifficulty = async (nextDifficulty = difficulty) => {
-    if (!leaderboardProfile && !ensureLeaderboardProfile()) return;
-    if (selectedMode === 'solo') {
-      if (roomId) leaveRoom();
+    if (gameRequest) return;
+    setGameRequest('solo');
+    try {
+      if (selectedMode === 'solo') {
+        if (roomId) leaveRoom();
+        await startGame(nextDifficulty);
+        setView('solo');
+        return;
+      }
       await startGame(nextDifficulty);
-      setView('solo');
-      return;
+      setView('party');
+    } finally {
+      setGameRequest(null);
     }
-    await startGame(nextDifficulty);
-    setView('party');
   };
 
   const createParty = async () => {
-    if (!leaderboardProfile && !ensureLeaderboardProfile()) return;
     const displayName = leaderboardProfile?.username || roomName;
     if (!displayName.trim()) {
       setNameError('Enter your name to continue');
       return;
     }
+    if (partyRequest) return;
     setNameError('');
-    const created = await createRoom(difficulty, displayName, leaderboardProfile?.emoji || selectedEmoji);
-    if (created) setView('roomCreated');
+    setRecentWarning('');
+    setInviteFeedback('');
+    setPartyRequest('create');
+    try {
+      const created = await createRoom(difficulty, displayName, leaderboardProfile?.emoji || selectedEmoji);
+      if (created) setView('roomCreated');
+      else setRecentWarning('Could not create a party. Check your connection and try again.');
+    } finally {
+      setPartyRequest(null);
+    }
   };
 
   const joinParty = async () => {
-    if (!leaderboardProfile && !ensureLeaderboardProfile()) return;
     const displayName = leaderboardProfile?.username || roomName;
     if (!displayName.trim()) {
       setNameError('Enter your name to continue');
       return;
     }
+    if (partyRequest) return;
     setNameError('');
     setRecentWarning('');
+    setInviteFeedback('');
     const targetCode = joinCode.trim().toUpperCase();
-    const live = await checkRoomLive(targetCode);
-    if (!live) {
-      if (targetCode) await removeRecentRoom(targetCode);
-      setRecentWarning('This room is not live right now. Join another room.');
+    if (!/^[A-Z0-9]{6}$/.test(targetCode)) {
+      setRecentWarning('Enter the six-character room code.');
       return;
     }
-    const joined = await joinRoom(joinCode, displayName, leaderboardProfile?.emoji || selectedEmoji);
-    if (joined) {
-      if (joinCode.trim()) void saveRecentRoom(joinCode.trim().toUpperCase(), roomName);
-      setView('party');
+    setPartyRequest('join');
+    try {
+      const joined = await joinRoom(targetCode, displayName, leaderboardProfile?.emoji || selectedEmoji);
+      if (joined) {
+        void saveRecentRoom(targetCode, displayName);
+        setView('party');
+      } else {
+        setRecentWarning('Could not join. Check the code or ask your host whether the room is still open.');
+      }
+    } finally {
+      setPartyRequest(null);
     }
   };
 
@@ -649,19 +683,19 @@ export default function GameScreen() {
 
   const renderTopBar = (title: string, subtitle?: string, roomActions = false) => (
     <View style={styles.topBar}>
-      <TouchableOpacity style={[styles.smallIconBtn, themed.iconBtn]} onPress={goBack}>
-        <Text style={[styles.smallIconText, themed.titleText]}>{'<'}</Text>
+      <TouchableOpacity style={[styles.smallIconBtn, themed.iconBtn]} onPress={goBack} accessibilityRole="button" accessibilityLabel="Go back">
+        <Text style={[styles.smallIconText, themed.titleText]}>{'‹'}</Text>
       </TouchableOpacity>
       <View style={styles.topTitleWrap}>
         <Text style={[styles.topTitle, themed.titleText]}>{title}</Text>
         {!!subtitle && <Text style={[styles.topSubtitle, themed.mutedText]}>{subtitle}</Text>}
       </View>
       <View style={styles.topActions}>
-        {roomId && roomActions && <TouchableOpacity style={[styles.smallIconBtn, themed.iconBtn]} onPress={() => setRoomModal(true)}><IconMark name="info" color={palette.text} /></TouchableOpacity>}
-        <TouchableOpacity style={[styles.smallIconBtn, themed.iconBtn]} onPress={() => openLeaderboard('overall')}><Text style={[styles.smallIconText, { color: '#FACC15' }]}>🏆</Text></TouchableOpacity>
-        <TouchableOpacity style={[styles.smallIconBtn, themed.iconBtn]} onPress={openFriends}><Text style={[styles.smallIconText, { color: '#60A5FA' }]}>F</Text></TouchableOpacity>
-        <TouchableOpacity style={[styles.smallIconBtn, themed.iconBtn]} onPress={() => setDiffModal(true)}><Text style={[styles.smallIconText, { color: activeMeta.color }]}>{activeMeta.mark}</Text></TouchableOpacity>
-        <TouchableOpacity style={[styles.smallIconBtn, themed.iconBtn]} onPress={() => { trackEvent('Settings Opened'); setSettingsModal(true); }}><IconMark name="dots" color={palette.text} /></TouchableOpacity>
+        {roomId && roomActions && <TouchableOpacity style={[styles.smallIconBtn, themed.iconBtn]} onPress={() => setRoomModal(true)} accessibilityRole="button" accessibilityLabel="Room details"><IconMark name="info" color={palette.text} /></TouchableOpacity>}
+        <TouchableOpacity style={[styles.smallIconBtn, themed.iconBtn]} onPress={() => openLeaderboard('overall')} accessibilityRole="button" accessibilityLabel="Leaderboard"><Text style={[styles.smallIconText, { color: '#FACC15' }]}>🏆</Text></TouchableOpacity>
+        <TouchableOpacity style={[styles.smallIconBtn, themed.iconBtn]} onPress={openFriends} accessibilityRole="button" accessibilityLabel="Friends"><Text style={[styles.smallIconText, { color: '#60A5FA' }]}>F</Text></TouchableOpacity>
+        <TouchableOpacity style={[styles.smallIconBtn, themed.iconBtn]} onPress={() => setDiffModal(true)} accessibilityRole="button" accessibilityLabel="Difficulty"><Text style={[styles.smallIconText, { color: activeMeta.color }]}>{activeMeta.mark}</Text></TouchableOpacity>
+        <TouchableOpacity style={[styles.smallIconBtn, themed.iconBtn]} onPress={() => { trackEvent('Settings Opened'); setSettingsModal(true); }} accessibilityRole="button" accessibilityLabel="Settings"><IconMark name="dots" color={palette.text} /></TouchableOpacity>
       </View>
     </View>
   );
@@ -672,10 +706,8 @@ export default function GameScreen() {
     return (
       <View style={styles.partyActionArea}>
         <View style={[styles.partyActionStrip, themed.panel]}>
-          <View style={styles.partyVoiceWrap}>
-            <VoiceControls livekit={livekit} compact enabled={settings.voiceChat} />
-          </View>
-          <TouchableOpacity style={[styles.actionIconBtn, themed.iconBtn]} onPress={() => setChatModal(true)}>
+          {livekit?.configured && <View style={styles.partyVoiceWrap}><VoiceControls livekit={livekit} compact enabled={settings.voiceChat} /></View>}
+          <TouchableOpacity style={[styles.actionIconBtn, themed.iconBtn]} onPress={() => setChatModal(true)} accessibilityRole="button" accessibilityLabel="Room chat">
             <IconMark name="chat" color={palette.text} />
             {hasUnreadChat && <View style={styles.chatBadge}><Text style={styles.chatBadgeText}>{Math.min(chatMessages.length, 9)}</Text></View>}
           </TouchableOpacity>
@@ -758,7 +790,7 @@ export default function GameScreen() {
 
   const renderBoard = () => (
     <View style={styles.boardShell}>
-      <View style={styles.toastSlot}>{toast ? <ToastBanner message={toast.message} type={toast.type} /> : null}</View>
+      <View style={styles.toastSlot} accessibilityLiveRegion="polite">{toast ? <ToastBanner message={toast.message} type={toast.type} /> : null}</View>
       {roomId && challengeSetupOpen && (!wordChallenge || (roomPlayers.length === 2 && wordChallenge.chooser_player_id !== playerId)) ? (
         <View style={styles.challengeCenter}>{renderChallengeWordPrompt()}</View>
       ) : activeBoard === 'challenge' && wordChallenge && !sessionId ? (
@@ -770,16 +802,28 @@ export default function GameScreen() {
         </View>
       ) : !sessionId ? (
         <View style={styles.boardLoading}>
-          <ActivityIndicator size="small" color="#16C75A" />
-          <Text style={[styles.boardLoadingText, themed.mutedText]}>Preparing puzzle...</Text>
+          {toast?.type === 'error' ? (
+            <TouchableOpacity accessibilityRole="button" style={[styles.outlineBtn, themed.iconBtn]} onPress={() => setView(roomId ? 'party' : 'mode')}>
+              <Text style={[styles.outlineText, themed.bodyText]}>Back to play</Text>
+            </TouchableOpacity>
+          ) : (
+            <>
+              <ActivityIndicator size="small" color="#16C75A" />
+              <Text style={[styles.boardLoadingText, themed.mutedText]}>Preparing puzzle…</Text>
+            </>
+          )}
         </View>
       ) : (
         <>
       {gameStatus === 'playing' && (
         <View style={styles.hintBar}>
+          <Text style={[styles.attemptLabel, themed.mutedText]}>
+            Guess {Math.min(guesses.length + 1, maxGuesses)} of {maxGuesses}
+          </Text>
           <TouchableOpacity
             style={[styles.hintButton, hintsUsed >= 2 && styles.hintButtonDisabled]}
             onPress={() => getHint(hintsUsed + 1)}
+            accessibilityRole="button"
             disabled={hintsUsed >= 2}
           >
             <Text style={styles.hintButtonText}>Hint {Math.min(hintsUsed + 1, 2)}/2</Text>
@@ -793,10 +837,10 @@ export default function GameScreen() {
       )}
       {roomId && (
         <View style={styles.segment}>
-          <TouchableOpacity style={[styles.segmentBtn, activeBoard === 'shared' && styles.segmentActive]} onPress={() => switchBoard('shared')}>
+          <TouchableOpacity style={[styles.segmentBtn, activeBoard === 'shared' && styles.segmentActive]} onPress={() => switchBoard('shared')} accessibilityRole="button" accessibilityState={{ selected: activeBoard === 'shared' }}>
             <Text style={[styles.segmentText, activeBoard === 'shared' && styles.segmentTextActive]}>Shared Board</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={[styles.segmentBtn, activeBoard === 'individual' && styles.segmentActive]} onPress={() => switchBoard('individual')}>
+          <TouchableOpacity style={[styles.segmentBtn, activeBoard === 'individual' && styles.segmentActive]} onPress={() => switchBoard('individual')} accessibilityRole="button" accessibilityState={{ selected: activeBoard === 'individual' }}>
             <Text style={[styles.segmentText, activeBoard === 'individual' && styles.segmentTextActive]}>Solo Board</Text>
           </TouchableOpacity>
           {!!wordChallenge && (
@@ -820,7 +864,7 @@ export default function GameScreen() {
         style={styles.gridWrap}
         onLayout={(event) => {
           const { width: nextWidth, height: nextHeight } = event.nativeEvent.layout;
-          setGridSize({ width: nextWidth, height: nextHeight });
+          setGridSize(prev => prev.width === nextWidth && prev.height === nextHeight ? prev : { width: nextWidth, height: nextHeight });
         }}
       >
         {roomId && typingPlayerName && (
@@ -852,8 +896,8 @@ export default function GameScreen() {
   );
 
   return (
-    <SafeAreaView style={[styles.container, themed.root]}>
-      <View style={[styles.appFrame, themed.root, isWide && styles.appFrameWide, view === 'mode' && isWide && styles.appFrameHomeWide]}>
+    <SafeAreaView style={[styles.container, themed.root, view === 'mode' && styles.lobbyFrame]}>
+      <View style={[styles.appFrame, themed.root, isWide && styles.appFrameWide, view === 'mode' && styles.lobbyFrame, view === 'mode' && isWide && styles.appFrameHomeWide]}>
         {view === 'splash' && (
           <View style={[styles.screen, themed.root]}>
             <View style={styles.splashBody}>
@@ -868,123 +912,28 @@ export default function GameScreen() {
 
         {view === 'mode' && (
           <ScrollView contentContainerStyle={[styles.homeScroll, !isWide && styles.homeScrollMobile]} showsVerticalScrollIndicator={false}>
-            <View style={styles.homeShell}>
-              <View style={[styles.homeTopBar, !isWide && styles.homeTopBarMobile]}>
-                <TouchableOpacity style={styles.homeBackBtn} onPress={goBack}><Text style={styles.smallIconText}>{'<'}</Text></TouchableOpacity>
-                <View style={styles.homeBrandRow}>
-                  <View style={styles.homeLogoTiles}>
-                    {['W', 'O', 'R', 'D'].map((letter, index) => (
-                      <View key={letter} style={[styles.homeLogoTile, index === 1 ? styles.homeLogoYellow : index === 2 ? styles.homeLogoPurple : styles.homeLogoGreen]}>
-                        <Text style={styles.homeLogoTileText}>{letter}</Text>
-                      </View>
-                    ))}
-                  </View>
-                  <View>
-                    <Text style={styles.homeLogoName}>WORDLE</Text>
-                    <Text style={styles.homeLogoSub}>Unlimited Party</Text>
-                  </View>
-                </View>
-                <View style={styles.homeNav}>
-                  <TouchableOpacity style={styles.homeNavButton} onPress={openFriends}><Text style={styles.homeNavButtonText}>Friends</Text></TouchableOpacity>
-                  <TouchableOpacity style={styles.homeNavButton} onPress={() => openLeaderboard('overall')}><Text style={styles.homeNavButtonText}>Leaderboard</Text></TouchableOpacity>
-                  <Link href={'/how-to-play' as never} style={styles.homeNavLink}>How to Play</Link>
-                  <Link href={'/features' as never} style={styles.homeNavLink}>Features</Link>
-                </View>
-              </View>
-
-              <View style={[styles.homePanel, !isWide && styles.homePanelMobile]}>
-                <View style={styles.homeHeroCopy}>
-                  <Text style={styles.homeEyebrow}>Fun. Unlimited. Together.</Text>
-                  <Text accessibilityRole="header" style={[styles.homeTitle, !isWide && styles.homeTitleMobile]}>Wordle Unlimited Party</Text>
-                  <Text style={[styles.homeDesc, !isWide && styles.homeDescMobile]}>
-                    Play your way. Challenge your mind solo, or create a party room and solve Wordle with friends in real time.
-                  </Text>
-                  <View style={[styles.homeActionGrid, !isWide && styles.homeActionGridMobile]}>
-                    <TouchableOpacity style={[styles.homeModeCard, styles.homeSoloCard]} onPress={() => chooseMode('solo')} activeOpacity={0.86}>
-                      <View style={styles.homeModeTop}>
-                        <View style={styles.homeModeIcon}><Text style={styles.homeModeIconText}>♛</Text></View>
-                        <Text style={styles.homeModeArrow}>→</Text>
-                      </View>
-                      <Text style={styles.homeModeTitle}>Solo Mode</Text>
-                      <Text style={styles.homeModeDesc}>Play alone, choose difficulty, and build your streak.</Text>
-                      <Text style={styles.homeModeCta}>Play Solo</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity style={[styles.homeModeCard, styles.homeDailyCard]} onPress={chooseDailyMode} activeOpacity={0.86}>
-                      <View style={styles.homeModeTop}>
-                        <View style={[styles.homeModeIcon, styles.homeDailyIcon]}><Text style={styles.homeModeIconText}>D</Text></View>
-                        <Text style={styles.homeModeArrow}>→</Text>
-                      </View>
-                      <Text style={styles.homeModeTitle}>Daily Word</Text>
-                      <Text style={styles.homeModeDesc}>One global puzzle every day. Streak: {dailyStreak}</Text>
-                      <Text style={[styles.homeModeCta, styles.homeDailyCta]}>Play Today</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity style={[styles.homeModeCard, styles.homePartyCard]} onPress={() => chooseMode('party')} activeOpacity={0.86}>
-                      <View style={styles.homeModeTop}>
-                        <View style={[styles.homeModeIcon, styles.homePartyIcon]}><Text style={styles.homeModeIconText}>👥</Text></View>
-                        <Text style={styles.homeModeArrow}>→</Text>
-                      </View>
-                      <Text style={styles.homeModeTitle}>Party Mode</Text>
-                      <Text style={styles.homeModeDesc}>Create or join a room with optional voice and chat.</Text>
-                      <Text style={[styles.homeModeCta, styles.homePartyCta]}>Create / Join</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity style={[styles.homeModeCard, styles.homeChallengeCard]} onPress={() => chooseMode('party')} activeOpacity={0.86}>
-                      <View style={styles.homeModeTop}>
-                        <View style={[styles.homeModeIcon, styles.homeChallengeIcon]}><Text style={styles.homeModeIconText}>W</Text></View>
-                        <Text style={styles.homeModeArrow}>â†’</Text>
-                      </View>
-                      <Text style={styles.homeModeTitle}>Word Master Challenge</Text>
-                      <Text style={styles.homeModeDesc}>Pick a valid word and watch friends race through their boards.</Text>
-                      <Text style={[styles.homeModeCta, styles.homeChallengeCta]}>Start in Party</Text>
-                    </TouchableOpacity>
-                  </View>
-                </View>
-                {isWide && (
-                  <View style={styles.homeArtCard}>
-                    <Image source={{ uri: '/party-illustration.png' }} style={styles.homeArtImage} resizeMode="cover" />
-                    <View style={styles.homeArtBadge}><Text style={styles.homeArtBadgeText}>Live party rooms</Text></View>
-                  </View>
-                )}
-              </View>
-
-              <View style={styles.homeFeatureStrip}>
-                <TouchableOpacity style={styles.homeFeature} onPress={() => openLeaderboard('overall')} activeOpacity={0.86}><Text style={styles.homeFeatureIcon}>🏆</Text><Text style={styles.homeFeatureTitle}>Leaderboard</Text><Text style={styles.homeFeatureText}>Top players</Text></TouchableOpacity>
-                <View style={styles.homeFeature}><Text style={styles.homeFeatureIcon}>∞</Text><Text style={styles.homeFeatureTitle}>Unlimited Puzzles</Text><Text style={styles.homeFeatureText}>Endless fun</Text></View>
-                <View style={styles.homeFeature}><Text style={styles.homeFeatureIcon}>🎙️</Text><Text style={styles.homeFeatureTitle}>Live Voice Chat</Text><Text style={styles.homeFeatureText}>Optional</Text></View>
-                <View style={styles.homeFeature}><Text style={styles.homeFeatureIcon}>👥</Text><Text style={styles.homeFeatureTitle}>Multiple Rooms</Text><Text style={styles.homeFeatureText}>Invite friends</Text></View>
-                <View style={styles.homeFeature}><Text style={styles.homeFeatureIcon}>💡</Text><Text style={styles.homeFeatureTitle}>Smart Hints</Text><Text style={styles.homeFeatureText}>Use wisely</Text></View>
-              </View>
-
-              <View style={styles.homeSeoGrid}>
-                <View style={styles.homeSeoPanel}>
-                  <Text style={styles.seoTitle}>How to Play</Text>
-                  <Text style={styles.seoText}>
-                    Guess the hidden five-letter word. Green letters are correct, yellow letters are in the word but placed differently, and dark letters are not in the answer.
-                  </Text>
-                  <Link href={'/how-to-play' as never} style={styles.homeReadMore}>Read the guide →</Link>
-                </View>
-                <View style={styles.homeSeoPanel}>
-                  <Text style={styles.seoTitle}>Why players use it</Text>
-                  <Text style={styles.seoText}>
-                    Unlimited puzzles, multiplayer Wordle rooms, shareable invite links, useful hints, answer meanings, statistics, and mobile-friendly gameplay.
-                  </Text>
-                  <Link href={'/features' as never} style={styles.homeReadMore}>Explore features →</Link>
-                </View>
-              </View>
-
-              <View style={styles.homeFooterLinks}>
-                <Link href={'/privacy' as never} style={styles.seoLink}>Privacy</Link>
-                <Link href={'/terms' as never} style={styles.seoLink}>Terms</Link>
-              </View>
-            </View>
+            <PlayLobby
+              wide={isWide}
+              dailyStreak={dailyStreak}
+              dailyPending={gameRequest === 'daily'}
+              onSolo={() => chooseMode('solo')}
+              onDaily={chooseDailyMode}
+              onParty={() => chooseMode('party')}
+              onFriends={openFriends}
+              onRanks={() => openLeaderboard('overall')}
+              onHelp={() => setHelpModal(true)}
+              onSettings={() => { trackEvent('Settings Opened'); setSettingsModal(true); }}
+            />
           </ScrollView>
         )}
 
         {view === 'difficulty' && (
           <ScrollView contentContainerStyle={styles.scrollScreen} showsVerticalScrollIndicator={false}>
             {renderTopBar('Select Difficulty', 'Choose your challenge')}
+            {gameRequest === 'solo' && <Text accessibilityLiveRegion="polite" style={[styles.boardLoadingText, themed.mutedText]}>Preparing your puzzle…</Text>}
             <View style={styles.difficultyList}>
               {Object.entries(DIFF_META).map(([key, meta]) => (
-                <TouchableOpacity key={key} style={[styles.diffCard, difficulty === key && { borderColor: meta.color }]} onPress={() => startSelectedDifficulty(key)}>
+                <TouchableOpacity key={key} disabled={!!gameRequest} accessibilityRole="button" accessibilityState={{ disabled: !!gameRequest }} style={[styles.diffCard, difficulty === key && { borderColor: meta.color }, !!gameRequest && styles.disabledBtn]} onPress={() => startSelectedDifficulty(key)}>
                   <View style={[styles.diffBadge, { backgroundColor: meta.color }]}><Text style={styles.diffBadgeText}>{meta.mark}</Text></View>
                   <View style={styles.diffTextWrap}>
                     <Text style={styles.diffTitle}>{meta.label}</Text>
@@ -1013,7 +962,8 @@ export default function GameScreen() {
               <TextInput
                 value={roomName}
                 onChangeText={(value) => { setRoomName(value); if (nameError) setNameError(''); }}
-                placeholder=""
+                placeholder="Your player name"
+                accessibilityLabel="Player name"
                 placeholderTextColor="#64748B"
                 style={[styles.input, themed.input, nameError && styles.inputError]}
                 autoCorrect={false}
@@ -1025,13 +975,22 @@ export default function GameScreen() {
               <Text style={styles.emojiPickerButtonText}>{selectedEmoji}</Text>
               <Text style={[styles.emojiPickerLabel, themed.subtleText]}>Choose profile emoji</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={[styles.primaryBtn, styles.createPartyBtn]} onPress={createParty}><Text style={styles.primaryText}>Create Party</Text></TouchableOpacity>
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityState={{ disabled: !!partyRequest, busy: partyRequest === 'create' }}
+              disabled={!!partyRequest}
+              style={[styles.primaryBtn, styles.createPartyBtn, !!partyRequest && styles.disabledBtn]}
+              onPress={createParty}
+            ><Text style={styles.primaryText}>{partyRequest === 'create' ? 'Creating…' : 'Create party'}</Text></TouchableOpacity>
             <View style={styles.divider}><View style={styles.line} /><Text style={styles.dividerText}>or join a room</Text><View style={styles.line} /></View>
             <Text style={[styles.inputLabel, themed.subtleText]}>Room code</Text>
             <View style={styles.joinRow}>
               <TextInput
                 value={joinCode}
-                onChangeText={value => setJoinCode(value.toUpperCase())}
+                onChangeText={value => { setJoinCode(value.toUpperCase().replace(/[^A-Z0-9]/g, '')); setRecentWarning(''); }}
+                accessibilityLabel="Room code"
+                returnKeyType="go"
+                onSubmitEditing={() => { void joinParty(); }}
                 placeholder="ABC123"
                 placeholderTextColor="#64748B"
                 style={[styles.input, styles.joinInput, themed.input]}
@@ -1039,8 +998,15 @@ export default function GameScreen() {
                 autoCorrect={false}
                 maxLength={6}
               />
-              <TouchableOpacity style={styles.joinBtn} onPress={joinParty}><Text style={styles.primaryText}>Join</Text></TouchableOpacity>
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityState={{ disabled: !!partyRequest, busy: partyRequest === 'join' }}
+                disabled={!!partyRequest}
+                style={[styles.joinBtn, !!partyRequest && styles.disabledBtn]}
+                onPress={joinParty}
+              ><Text style={styles.primaryText}>{partyRequest === 'join' ? 'Joining…' : 'Join'}</Text></TouchableOpacity>
             </View>
+            {!!recentWarning && <Text accessibilityRole="alert" style={styles.fieldError}>{recentWarning}</Text>}
             <View style={[styles.recentBox, themed.panel]}>
               <Text style={[styles.recentTitle, themed.titleText]}>Recent rooms</Text>
               {recentRooms.length === 0 ? (
@@ -1051,7 +1017,6 @@ export default function GameScreen() {
                   <Text style={[styles.recentMeta, themed.mutedText]}>{room.name}</Text>
                 </TouchableOpacity>
               ))}
-              {!!recentWarning && <Text style={styles.fieldError}>{recentWarning}</Text>}
             </View>
           </ScrollView>
         )}
@@ -1062,11 +1027,12 @@ export default function GameScreen() {
             <View style={styles.createdBody}>
               <Text style={styles.pageTitle}>Room Created!</Text>
               <Text style={styles.pageSub}>Share this code with your friends</Text>
-              <View style={styles.createdCodeBox}><Text style={styles.createdCode}>{roomId}</Text></View>
+              <View style={styles.createdCodeBox}><Text selectable style={styles.createdCode}>{roomId}</Text></View>
               <View style={styles.inviteActions}>
-                <TouchableOpacity style={styles.inviteBtn} onPress={copyRoom}><Text style={styles.copyLabel}>Copy Code</Text></TouchableOpacity>
+                <TouchableOpacity style={styles.inviteBtn} onPress={() => copyRoom('code')} accessibilityRole="button"><Text style={styles.copyLabel}>{Platform.OS === 'web' ? 'Copy code' : 'Share code'}</Text></TouchableOpacity>
                 <TouchableOpacity style={[styles.inviteBtn, styles.shareBtn]} onPress={shareRoom}><Text style={styles.shareLabel}>Share Link</Text></TouchableOpacity>
               </View>
+              {!!inviteFeedback && <Text accessibilityLiveRegion="polite" style={styles.waitingText}>{inviteFeedback}</Text>}
               <Text style={styles.waitingText}>Friends can join any time. No waiting room needed.</Text>
               <TouchableOpacity style={styles.primaryBtn} onPress={() => setView('party')}><Text style={styles.primaryText}>Continue to Game</Text></TouchableOpacity>
               <TouchableOpacity style={styles.outlineBtn} onPress={() => { leaveRoom(); setView('mode'); }}><Text style={styles.outlineText}>Cancel Room</Text></TouchableOpacity>
@@ -1076,7 +1042,7 @@ export default function GameScreen() {
 
         {view === 'solo' && (
           <View style={[styles.gameScreen, themed.root]}>
-            {renderTopBar('Solo Game', activeMeta.label)}
+            {renderTopBar(dailyDate ? 'Daily Word' : 'Solo Game', activeMeta.label)}
             {renderBoard()}
           </View>
         )}
@@ -1128,10 +1094,11 @@ export default function GameScreen() {
           <View style={styles.inviteCard}>
             <Text style={styles.copyCode}>{roomId}</Text>
             <View style={styles.inviteActions}>
-              <TouchableOpacity style={styles.inviteBtn} onPress={copyRoom}><Text style={styles.copyLabel}>Copy Link</Text></TouchableOpacity>
+              <TouchableOpacity style={styles.inviteBtn} onPress={() => copyRoom('link')} accessibilityRole="button"><Text style={styles.copyLabel}>{Platform.OS === 'web' ? 'Copy link' : 'Share code'}</Text></TouchableOpacity>
               <TouchableOpacity style={[styles.inviteBtn, styles.shareBtn]} onPress={shareRoom}><Text style={styles.shareLabel}>Share</Text></TouchableOpacity>
             </View>
           </View>
+          {!!inviteFeedback && <Text accessibilityLiveRegion="polite" style={styles.waitingText}>{inviteFeedback}</Text>}
           <View style={styles.playerList}>
             {roomPlayers.map(player => (
               <View key={player.player_id} style={styles.playerRow}>
@@ -1343,6 +1310,15 @@ export default function GameScreen() {
                 </TouchableOpacity>
               ))}
             </View>
+            {!leaderboardProfile && (
+              <TouchableOpacity
+                accessibilityRole="button"
+                style={[styles.outlineBtn, themed.iconBtn]}
+                onPress={() => { setLeaderboardModal(false); ensureLeaderboardProfile(); }}
+              >
+                <Text style={[styles.outlineText, themed.bodyText]}>Create a username to rank your games</Text>
+              </TouchableOpacity>
+            )}
             <View style={styles.leaderboardTabs}>
               {(['overall', 'easy', 'moderate', 'difficult', 'prodigy', 'rules'] as LeaderboardTab[]).map(tab => (
                 <TouchableOpacity key={tab} style={[styles.leaderboardTab, leaderboardTab === tab && styles.leaderboardTabActive]} onPress={() => { setLeaderboardTab(tab); if (tab !== 'rules') refreshLeaderboard(tab, leaderboardPeriod); }}>
@@ -1820,6 +1796,7 @@ const styles = StyleSheet.create({
   mutedText: { color: '#9CA3AF', fontSize: 14, marginTop: 10 },
   appFrame: { flex: 1, width: '100%', maxWidth: 440, backgroundColor: '#0B0F16' },
   appFrameWide: { maxWidth: 980, borderLeftWidth: 1, borderRightWidth: 1, borderColor: '#1F2937' },
+  lobbyFrame: { backgroundColor: '#0C1713' },
   appFrameHomeWide: { maxWidth: 1240, borderLeftWidth: 0, borderRightWidth: 0 },
   screen: { flex: 1, paddingHorizontal: 20, paddingBottom: 18 },
   scrollScreen: { flexGrow: 1, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 22 },
@@ -1844,7 +1821,8 @@ const styles = StyleSheet.create({
   topTitleWrap: { flex: 1, minWidth: 0 },
   topTitle: { color: '#F8FAFC', fontSize: 18, fontWeight: '900' },
   topSubtitle: { color: '#9CA3AF', fontSize: 12, fontWeight: '800', marginTop: 2 },
-  topActions: { flexDirection: 'row', gap: 8 },
+  topActions: { flexDirection: 'row', gap: 5 },
+  attemptLabel: { fontSize: 11, fontWeight: '800', paddingHorizontal: 4 },
   modeCard: { minHeight: 108, borderRadius: 18, borderWidth: 1, padding: 18, flexDirection: 'row', alignItems: 'center', gap: 18, marginBottom: 12 },
   soloCard: { borderColor: '#16C75A', backgroundColor: '#10251A' },
   partyCard: { borderColor: '#8B5CF6', backgroundColor: '#201538' },
@@ -1862,64 +1840,6 @@ const styles = StyleSheet.create({
   seoLink: { color: '#60A5FA', fontSize: 12, fontWeight: '900', textTransform: 'uppercase' },
   homeScroll: { flexGrow: 1, paddingHorizontal: 18, paddingVertical: 18 },
   homeScrollMobile: { paddingHorizontal: 12, paddingTop: 10, paddingBottom: 18 },
-  homeShell: { width: '100%', maxWidth: 1120, alignSelf: 'center', gap: 14 },
-  homeTopBar: { minHeight: 70, borderRadius: 22, borderWidth: 1, borderColor: '#2A1B55', backgroundColor: 'rgba(8,12,26,0.92)', paddingHorizontal: 14, paddingVertical: 12, flexDirection: 'row', alignItems: 'center', gap: 14 },
-  homeTopBarMobile: { alignItems: 'flex-start', flexWrap: 'wrap' },
-  homeBackBtn: { width: 42, height: 42, borderRadius: 14, borderWidth: 1, borderColor: '#283447', backgroundColor: '#111827', alignItems: 'center', justifyContent: 'center' },
-  homeBrandRow: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1, minWidth: 210 },
-  homeLogoTiles: { width: 42, height: 42, flexDirection: 'row', flexWrap: 'wrap', gap: 2 },
-  homeLogoTile: { width: 20, height: 20, borderRadius: 5, alignItems: 'center', justifyContent: 'center' },
-  homeLogoGreen: { backgroundColor: '#22C55E' },
-  homeLogoYellow: { backgroundColor: '#FBBF24' },
-  homeLogoPurple: { backgroundColor: '#8B5CF6' },
-  homeLogoTileText: { color: '#FFFFFF', fontSize: 13, fontWeight: '900' },
-  homeLogoName: { color: '#FFFFFF', fontSize: 17, fontWeight: '900', letterSpacing: 1 },
-  homeLogoSub: { color: '#AEB8CF', fontSize: 11, fontWeight: '800' },
-  homeNav: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'flex-end' },
-  homeNavLink: { color: '#B8C2D8', fontSize: 12, fontWeight: '900', textDecorationLine: 'none', paddingHorizontal: 10, paddingVertical: 8, borderRadius: 12, backgroundColor: '#10182A' },
-  homeNavButton: { borderRadius: 12, backgroundColor: '#2A2108', borderWidth: 1, borderColor: '#FACC15', paddingHorizontal: 10, paddingVertical: 8 },
-  homeNavButtonText: { color: '#FDE68A', fontSize: 12, fontWeight: '900' },
-  homePanel: { borderRadius: 28, borderWidth: 1, borderColor: '#6D28D9', backgroundColor: '#07101F', padding: 20, flexDirection: 'row', gap: 20, overflow: 'hidden' },
-  homePanelMobile: { padding: 14, borderRadius: 22, flexDirection: 'column' },
-  homeHeroCopy: { flex: 1.05, justifyContent: 'center', gap: 10, minWidth: 0 },
-  homeEyebrow: { color: '#A78BFA', fontSize: 13, fontWeight: '900', textTransform: 'uppercase' },
-  homeTitle: { color: '#FFFFFF', fontSize: 42, lineHeight: 47, fontWeight: '900' },
-  homeTitleMobile: { fontSize: 30, lineHeight: 35 },
-  homeDesc: { color: '#D4DCEC', fontSize: 15, lineHeight: 23, fontWeight: '700', maxWidth: 620 },
-  homeDescMobile: { fontSize: 14, lineHeight: 21 },
-  homeActionGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 14, marginTop: 8 },
-  homeActionGridMobile: { flexDirection: 'column' },
-  homeModeCard: { flexGrow: 1, flexBasis: 230, minHeight: 198, borderRadius: 20, borderWidth: 1, padding: 18, gap: 10, justifyContent: 'space-between' },
-  homeSoloCard: { borderColor: '#16C75A', backgroundColor: '#082B1A' },
-  homeDailyCard: { borderColor: '#FACC15', backgroundColor: '#2A2108' },
-  homePartyCard: { borderColor: '#8B5CF6', backgroundColor: '#1D123A' },
-  homeChallengeCard: { borderColor: '#38BDF8', backgroundColor: '#08283A' },
-  homeModeTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  homeModeIcon: { width: 52, height: 52, borderRadius: 17, backgroundColor: '#16C75A', alignItems: 'center', justifyContent: 'center' },
-  homeDailyIcon: { backgroundColor: '#FACC15' },
-  homePartyIcon: { backgroundColor: '#7C3AED' },
-  homeChallengeIcon: { backgroundColor: '#0284C7' },
-  homeModeIconText: { color: '#FFFFFF', fontSize: 23, fontWeight: '900' },
-  homeModeArrow: { color: '#FFFFFF', fontSize: 24, fontWeight: '900' },
-  homeModeTitle: { color: '#FFFFFF', fontSize: 22, fontWeight: '900' },
-  homeModeDesc: { color: '#D8E1F1', fontSize: 13, lineHeight: 19, fontWeight: '700' },
-  homeModeCta: { alignSelf: 'flex-start', marginTop: 4, color: '#FFFFFF', backgroundColor: '#16A34A', borderRadius: 13, overflow: 'hidden', paddingHorizontal: 14, paddingVertical: 10, fontSize: 13, fontWeight: '900' },
-  homeDailyCta: { backgroundColor: '#FACC15', color: '#111827' },
-  homePartyCta: { backgroundColor: '#7C3AED' },
-  homeChallengeCta: { backgroundColor: '#0284C7' },
-  homeArtCard: { flex: 0.8, minHeight: 360, borderRadius: 24, borderWidth: 1, borderColor: '#2B2254', backgroundColor: '#0A1020', overflow: 'hidden', justifyContent: 'flex-end' },
-  homeArtImage: { position: 'absolute', width: '120%', height: '120%', opacity: 0.86 },
-  homeArtBadge: { alignSelf: 'flex-start', margin: 16, borderRadius: 999, backgroundColor: 'rgba(5,7,17,0.72)', paddingHorizontal: 14, paddingVertical: 9 },
-  homeArtBadgeText: { color: '#FFFFFF', fontSize: 12, fontWeight: '900' },
-  homeFeatureStrip: { display: 'none' },
-  homeFeature: { flexGrow: 1, flexBasis: 160, minHeight: 72, borderRadius: 16, backgroundColor: '#111B2D', paddingHorizontal: 12, paddingVertical: 10, justifyContent: 'center' },
-  homeFeatureIcon: { fontSize: 22, marginBottom: 4 },
-  homeFeatureTitle: { color: '#FFFFFF', fontSize: 13, fontWeight: '900' },
-  homeFeatureText: { color: '#AEB8CF', fontSize: 11, fontWeight: '800', marginTop: 2 },
-  homeSeoGrid: { display: 'none' },
-  homeSeoPanel: { flexGrow: 1, flexBasis: 280, borderRadius: 18, borderWidth: 1, borderColor: '#202B46', backgroundColor: '#0D1728', padding: 16, gap: 8 },
-  homeReadMore: { color: '#60A5FA', fontSize: 13, fontWeight: '900', textDecorationLine: 'none', marginTop: 4 },
-  homeFooterLinks: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 14, paddingVertical: 4 },
   difficultyList: { gap: 10, marginTop: 12 },
   diffCard: { minHeight: 76, borderRadius: 16, borderWidth: 1, borderColor: '#283447', backgroundColor: '#151C27', padding: 14, flexDirection: 'row', alignItems: 'center', gap: 12 },
   diffBadge: { width: 34, height: 34, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
@@ -1966,7 +1886,7 @@ const styles = StyleSheet.create({
   createdCodeBox: { minHeight: 78, borderRadius: 16, backgroundColor: '#151C27', borderWidth: 1, borderColor: '#283447', alignItems: 'center', justifyContent: 'center' },
   createdCode: { color: '#F8FAFC', fontSize: 30, fontWeight: '900', letterSpacing: 9 },
   waitingText: { color: '#D1D5DB', fontSize: 13, lineHeight: 19, fontWeight: '700', textAlign: 'center', marginVertical: 8 },
-  gameScreen: { flex: 1, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 6 },
+  gameScreen: { flex: 1, paddingHorizontal: 9, paddingTop: 8, paddingBottom: 6 },
   partyActionArea: { width: '100%', maxWidth: 520, alignSelf: 'center', position: 'relative', marginBottom: 8 },
   partyActionStrip: { width: '100%', minHeight: 58, borderWidth: 1, borderColor: '#283447', backgroundColor: '#111827', borderRadius: 16, padding: 6, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-start', gap: 5, overflow: 'hidden' },
   partyVoiceWrap: { flex: 1, minWidth: 0, alignItems: 'flex-start' },

@@ -1,9 +1,10 @@
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from datetime import datetime, timezone, timedelta
 from dotenv import load_dotenv
 from pathlib import Path
+import asyncio
 import uuid
 import os
 import string
@@ -40,7 +41,7 @@ try:
 except ImportError:  # LiveKit voice is disabled until livekit-api is installed.
     livekit_api = None
 
-app = FastAPI(title="World Unlimited API")
+app = FastAPI(title="Wordle Unlimited Party API")
 
 app.add_middleware(
     CORSMiddleware,
@@ -405,9 +406,18 @@ def import_public_player_stats(req: StatsImportRequest):
 def search_public_players(q: str, user_id: str | None = None):
     return {"players": search_players(q, user_id)}
 
+def _bearer_token(authorization: str | None) -> str | None:
+    if not authorization:
+        return None
+    scheme, _, value = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not value or len(value) > 512 or any(c.isspace() for c in value):
+        return None
+    return value
+
+
 @app.get("/friends")
-def read_friends(user_id: str, leaderboard_token: str):
-    state = friends_state(user_id, leaderboard_token)
+def read_friends(user_id: str, authorization: str | None = Header(default=None)):
+    state = friends_state(user_id, _bearer_token(authorization))
     if state is None:
         raise HTTPException(status_code=403, detail="Invalid player")
     return state
@@ -468,30 +478,54 @@ def read_public_profile(user_id: str):
     return PublicProfileResponse(**profile)
 
 @app.websocket("/ws")
-async def social_socket(websocket: WebSocket, user_id: str, leaderboard_token: str):
-    if not verify_player(user_id, leaderboard_token):
+async def social_socket(websocket: WebSocket):
+    await websocket.accept()
+    try:
+        raw = await asyncio.wait_for(websocket.receive_text(), timeout=5)
+        payload = json.loads(raw) if len(raw) <= 2048 else None
+    except WebSocketDisconnect:
+        return
+    except (TimeoutError, ValueError, KeyError):
         await websocket.close(code=1008)
         return
-    await websocket.accept()
+    if not isinstance(payload, dict) or payload.get("type") != "authenticate":
+        await websocket.close(code=1008)
+        return
+    user_id = payload.get("user_id")
+    leaderboard_token = payload.get("leaderboard_token")
+    if not (
+        isinstance(user_id, str) and 0 < len(user_id) <= 128
+        and isinstance(leaderboard_token, str) and 0 < len(leaderboard_token) <= 512
+        and await asyncio.to_thread(verify_player, user_id, leaderboard_token)
+    ):
+        await websocket.close(code=1008)
+        return
     active_social_sockets.setdefault(user_id, set()).add(websocket)
-    touch_presence(user_id, leaderboard_token, "online")
     try:
+        await asyncio.to_thread(touch_presence, user_id, leaderboard_token, "online")
+        await websocket.send_json({"type": "authenticated"})
         while True:
             raw = await websocket.receive_text()
             try:
                 message = json.loads(raw)
             except json.JSONDecodeError:
                 continue
-            if message.get("type") == "presence":
-                touch_presence(user_id, leaderboard_token, message.get("status") or "online", message.get("room_id"))
-                await websocket.send_text(json.dumps({"type": "presence_ack"}))
+            if isinstance(message, dict) and message.get("type") == "presence":
+                status = message.get("status")
+                room_id = message.get("room_id")
+                if not isinstance(status, str) or status not in {"online", "solo", "party", "daily", "offline"}:
+                    status = "online"
+                if not isinstance(room_id, str) or len(room_id) > 16:
+                    room_id = None
+                await asyncio.to_thread(touch_presence, user_id, leaderboard_token, status, room_id)
+                await websocket.send_json({"type": "presence_ack"})
     except WebSocketDisconnect:
         pass
     finally:
         active_social_sockets.get(user_id, set()).discard(websocket)
         if not active_social_sockets.get(user_id):
             active_social_sockets.pop(user_id, None)
-            touch_presence(user_id, leaderboard_token, "offline")
+            await asyncio.to_thread(touch_presence, user_id, leaderboard_token, "offline")
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -941,16 +975,16 @@ def _submit_guess_to_session(session_id: str, guess: str) -> GuessResponse:
     )
 
 @app.get("/word", response_model=GameCreateResponse)
-def create_game(difficulty: str = "easy", leaderboard_user_id: str | None = None, leaderboard_token: str | None = None):
+def create_game(difficulty: str = "easy", leaderboard_user_id: str | None = None, authorization: str | None = Header(default=None)):
     session_id = _create_session(difficulty)
-    _mark_session_participant(session_id, leaderboard_user_id, leaderboard_token)
+    _mark_session_participant(session_id, leaderboard_user_id, _bearer_token(authorization))
     return GameCreateResponse(session_id=session_id, length=len(sessions[session_id]["word"]))
 
 @app.get("/daily-word", response_model=GameCreateResponse)
-def create_daily_game(leaderboard_user_id: str | None = None, leaderboard_token: str | None = None):
+def create_daily_game(leaderboard_user_id: str | None = None, authorization: str | None = Header(default=None)):
     date_key = datetime.now(timezone.utc).date().isoformat()
     session_id = _create_session("easy", word=_daily_word_for(date_key), daily_date=date_key)
-    _mark_session_participant(session_id, leaderboard_user_id, leaderboard_token)
+    _mark_session_participant(session_id, leaderboard_user_id, _bearer_token(authorization))
     _mark_session_leaderboard_context(session_id, "daily", False)
     return GameCreateResponse(session_id=session_id, length=len(sessions[session_id]["word"]), daily_date=date_key)
 

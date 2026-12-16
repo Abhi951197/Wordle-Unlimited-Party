@@ -77,8 +77,12 @@ def _week_bounds_from_key(period_key: str) -> tuple[str, datetime, datetime]:
     if not match:
         return _week_bounds()
     year, week = int(match.group(1)), int(match.group(2))
-    start = datetime.fromisocalendar(year, week, 1).replace(tzinfo=timezone.utc)
-    return f"{year}-W{week:02d}", start, start + timedelta(days=7)
+    try:
+        start = datetime.fromisocalendar(year, week, 1).replace(tzinfo=timezone.utc)
+        end = start + timedelta(days=7)
+    except (ValueError, OverflowError):
+        return _week_bounds()
+    return f"{year}-W{week:02d}", start, end
 
 
 def _hash_token(token: str) -> str:
@@ -1148,15 +1152,12 @@ def _update_period_stats(conn, user_id: str, scope: str, period_type: str, perio
 
 
 def _unlock(conn, user_id: str, achievement_id: str, now: str, period_key: str | None = None) -> None:
-    try:
-        _execute(
-            conn,
-            "INSERT INTO player_achievements (user_id, achievement_id, period_key, unlocked_at) VALUES (?, ?, ?, ?)",
-            (user_id, achievement_id, period_key or "", now),
-        )
-    except Exception:
-        pass
-
+    _execute(
+        conn,
+        """INSERT INTO player_achievements (user_id, achievement_id, period_key, unlocked_at)
+           VALUES (?, ?, ?, ?) ON CONFLICT (user_id, achievement_id, period_key) DO NOTHING""",
+        (user_id, achievement_id, period_key or "", now),
+    )
 
 def _evaluate_achievements(conn, user_id: str, difficulty: str, won: bool, guesses: int, hints_used: int, mode: str, shared_board: bool, now: str) -> None:
     overall = _row_to_dict(_execute(conn, "SELECT * FROM player_stats WHERE user_id = ? AND scope = 'overall'", (user_id,)).fetchone()) or {}
@@ -1201,13 +1202,15 @@ def record_result(session_id: str, user_id: str | None, token: str | None, diffi
 
     with _conn() as conn:
         for scope in scopes:
-            try:
-                _execute(
-                    conn,
-                    "INSERT INTO game_results (session_id, user_id, scope, difficulty, won, score_delta, guesses, hints_used, created_at, mode, shared_board) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (session_id, user_id, scope, difficulty, bool(won), score_delta, guesses, hints_used, now, mode, 1 if shared_board else 0),
-                )
-            except Exception:
+            inserted = _execute(
+                conn,
+                """INSERT INTO game_results
+                   (session_id, user_id, scope, difficulty, won, score_delta, guesses, hints_used, created_at, mode, shared_board)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT (session_id, user_id, scope) DO NOTHING""",
+                (session_id, user_id, scope, difficulty, bool(won), score_delta, guesses, hints_used, now, mode, 1 if shared_board else 0),
+            )
+            if inserted.rowcount == 0:
                 continue
 
             inserted_any = True
@@ -1219,72 +1222,6 @@ def record_result(session_id: str, user_id: str | None, token: str | None, diffi
     return inserted_any
 
 
-def leaderboard(scope: str = "overall", limit: int = 50, user_id: str | None = None) -> dict[str, Any]:
-    scope = scope if scope in SCOPES else "overall"
-    limit = min(max(limit, 1), 100)
-    order = "s.score DESC, s.wins DESC, s.max_streak DESC, CASE WHEN s.wins > 0 THEN CAST(s.total_guesses AS REAL) / s.wins ELSE 999 END ASC, s.updated_at DESC"
-    with _conn() as conn:
-        rows = [
-            _row_to_dict(row)
-            for row in _execute(
-                conn,
-                f"""
-                SELECT p.user_id, p.username, p.emoji, s.scope, s.score, s.games_played, s.wins, s.losses,
-                       s.current_streak, s.max_streak, s.total_guesses, s.hint_games, s.hint_wins, s.updated_at
-                FROM player_stats s
-                JOIN players p ON p.user_id = s.user_id
-                WHERE s.scope = ? AND s.games_played > 0
-                ORDER BY {order}
-                LIMIT ?
-                """,
-                (scope, limit),
-            ).fetchall()
-        ]
-        all_rows = [
-            _row_to_dict(row)
-            for row in _execute(
-                conn,
-                f"""
-                SELECT p.user_id, p.username, p.emoji, s.scope, s.score, s.games_played, s.wins, s.losses,
-                       s.current_streak, s.max_streak, s.total_guesses, s.hint_games, s.hint_wins, s.updated_at
-                FROM player_stats s
-                JOIN players p ON p.user_id = s.user_id
-                WHERE s.scope = ? AND s.games_played > 0
-                ORDER BY {order}
-                """,
-                (scope,),
-            ).fetchall()
-        ]
-
-    def decorate(row: dict[str, Any], rank: int) -> dict[str, Any]:
-        wins = int(row.get("wins") or 0)
-        games = int(row.get("games_played") or 0)
-        avg = round((int(row.get("total_guesses") or 0) / wins), 2) if wins else None
-        return {
-            "rank": rank,
-            "user_id": row["user_id"],
-            "username": row["username"],
-            "emoji": row.get("emoji") or "🙂",
-            "score": int(row.get("score") or 0),
-            "games_played": games,
-            "wins": wins,
-            "losses": int(row.get("losses") or 0),
-            "win_rate": round((wins / games) * 100) if games else 0,
-            "current_streak": int(row.get("current_streak") or 0),
-            "max_streak": int(row.get("max_streak") or 0),
-            "avg_guesses": avg,
-            "hint_games": int(row.get("hint_games") or 0),
-            "hint_wins": int(row.get("hint_wins") or 0),
-        }
-
-    decorated = [decorate(row, index + 1) for index, row in enumerate(rows)]
-    current_user = None
-    if user_id:
-        for index, row in enumerate(all_rows):
-            if row["user_id"] == user_id:
-                current_user = decorate(row, index + 1)
-                break
-    return {"scope": scope, "entries": decorated, "current_user": current_user}
 
 
 def _empty_stats(scope: str) -> dict[str, Any]:
@@ -1370,20 +1307,68 @@ def _achievement_progress(conn, user_id: str) -> list[dict[str, Any]]:
     return items
 
 
-def _top_achievements(conn, user_id: str, limit: int = 3) -> list[dict[str, Any]]:
-    return [item for item in _achievement_progress(conn, user_id) if item["unlocked"]][:limit]
+def _leaderboard_badges(conn, user_ids: list[str]) -> dict[str, list[dict[str, Any]]]:
+    unique_ids = tuple(dict.fromkeys(user_ids))
+    if not unique_ids:
+        return {}
+    placeholders = ",".join("?" for _ in unique_ids)
+    stats: dict[str, dict[str, Any]] = {}
+    badges: dict[str, dict[str, Any]] = {}
+    for row in _execute(conn, f"SELECT user_id, scope, wins, current_streak FROM player_stats WHERE user_id IN ({placeholders})", unique_ids):
+        stats.setdefault(row["user_id"], {})[row["scope"]] = row
+    for row in _execute(conn, f"SELECT user_id, achievement_id, unlocked_at, period_key FROM player_achievements WHERE user_id IN ({placeholders}) ORDER BY unlocked_at, period_key", unique_ids):
+        badges.setdefault(row["user_id"], {})[row["achievement_id"]] = row
+    counts = {r["user_id"]: r for r in _execute(conn, f"""
+        SELECT user_id,
+               COUNT(DISTINCT CASE WHEN mode = 'party' THEN session_id END) AS party_games,
+               COUNT(DISTINCT CASE WHEN mode = 'party' AND shared_board = 1 AND won = ? THEN session_id END) AS team_wins,
+               SUM(CASE WHEN won = ? AND guesses <= 3 THEN 1 ELSE 0 END) AS sharp,
+               SUM(CASE WHEN won = ? AND hints_used = 0 THEN 1 ELSE 0 END) AS no_hint
+        FROM game_results
+        WHERE scope = 'overall' AND user_id IN ({placeholders})
+        GROUP BY user_id
+        """, (True, True, True, *unique_ids))}
 
+    result = {}
+    for user_id in unique_ids:
+        by_scope = stats.get(user_id, {})
+        unlocked = badges.get(user_id, {})
+        if not unlocked:
+            result[user_id] = []
+            continue
+        def stat(scope, field):
+            row = by_scope.get(scope)
+            return int(row[field] or 0) if row else 0
+        def count(field):
+            row = counts.get(user_id)
+            return int(row[field] or 0) if row else 0
+        values = {
+            "first_win": stat("overall", "wins"), "sharp_solver": count("sharp"),
+            "no_hint_victory": count("no_hint"), "streak_3": stat("overall", "current_streak"),
+            "streak_10": stat("overall", "current_streak"), "easy_specialist": stat("easy", "wins"),
+            "moderate_master": stat("moderate", "wins"), "difficult_dominator": stat("difficult", "wins"),
+            "prodigy_solver": stat("prodigy", "wins"), "party_player": count("party_games"),
+            "team_solver": count("team_wins"), "weekly_top_10": 1, "weekly_champion": 1,
+        }
+        result[user_id] = [
+            {**a, "current": min(values[a["id"]], a["target"]), "unlocked": True,
+             "unlocked_at": unlocked[a["id"]]["unlocked_at"], "period_key": unlocked[a["id"]]["period_key"]}
+            for a in ACHIEVEMENTS if a["id"] in unlocked
+        ][:3]
+    return result
 
 def _finalize_previous_weeks(conn) -> None:
     current_key, _, _ = _week_bounds()
-    rows = [_row_to_dict(row) for row in _execute(conn, "SELECT DISTINCT period_key FROM player_period_stats WHERE period_type = 'weekly' AND scope = 'overall' AND period_key <> ?", (current_key,)).fetchall()]
+    rows = _execute(conn, """
+        SELECT DISTINCT s.period_key FROM player_period_stats s
+        WHERE s.period_type = 'weekly' AND s.scope = 'overall' AND s.period_key < ?
+          AND s.games_played > 0 AND NOT EXISTS (
+              SELECT 1 FROM player_achievements a
+              WHERE a.period_key = s.period_key AND a.achievement_id IN ('weekly_top_10', 'weekly_champion')
+          )
+        """, (current_key,)).fetchall()
     for row in rows:
-        period_key = row.get("period_key") if row else None
-        if not period_key:
-            continue
-        already = _row_to_dict(_execute(conn, "SELECT 1 FROM player_achievements WHERE achievement_id IN ('weekly_top_10', 'weekly_champion') AND period_key = ? LIMIT 1", (period_key,)).fetchone())
-        if already:
-            continue
+        period_key = row["period_key"]
         ranked = [_row_to_dict(r) for r in _execute(
             conn,
             """
@@ -1402,18 +1387,21 @@ def _finalize_previous_weeks(conn) -> None:
                     _unlock(conn, ranked_row["user_id"], "weekly_champion", stamp, period_key)
 
 
-def _rank_for(conn, user_id: str, scope: str, period: str, period_key: str) -> int | None:
-    order = "score DESC, wins DESC, max_streak DESC, CASE WHEN wins > 0 THEN CAST(total_guesses AS REAL) / wins ELSE 999 END ASC, updated_at DESC"
-    if period == "all_time":
-        rows = _execute(conn, f"SELECT user_id FROM player_stats WHERE scope = ? AND games_played > 0 ORDER BY {order}", (scope,)).fetchall()
-    else:
-        rows = _execute(conn, f"SELECT user_id FROM player_period_stats WHERE scope = ? AND period_type = 'weekly' AND period_key = ? AND games_played > 0 ORDER BY {order}", (scope, period_key)).fetchall()
-    for index, row in enumerate(rows):
-        row_user_id = row["user_id"] if isinstance(row, dict) else row[0]
-        if row_user_id == user_id:
-            return index + 1
-    return None
+_LEADERBOARD_ORDER = "s.score DESC, s.wins DESC, s.max_streak DESC, CASE WHEN s.wins > 0 THEN CAST(s.total_guesses AS REAL) / s.wins ELSE 999 END ASC, s.updated_at DESC, s.user_id ASC"
 
+
+def _rank_for(conn, user_id: str, scope: str, period: str, period_key: str) -> int | None:
+    source = "player_stats" if period == "all_time" else "player_period_stats"
+    period_filter = "" if period == "all_time" else "AND s.period_type = 'weekly' AND s.period_key = ?"
+    params = (scope, user_id) if period == "all_time" else (scope, period_key, user_id)
+    row = _execute(conn, f"""
+        SELECT rank_number FROM (
+            SELECT s.user_id, ROW_NUMBER() OVER (ORDER BY {_LEADERBOARD_ORDER}) AS rank_number
+            FROM {source} s JOIN players p ON p.user_id = s.user_id
+            WHERE s.scope = ? AND s.games_played > 0 {period_filter}
+        ) ranked WHERE user_id = ?
+        """, params).fetchone()
+    return int(row["rank_number"]) if row else None
 
 def leaderboard(scope: str = "overall", limit: int = 50, user_id: str | None = None, period: str = "weekly", week: str = "current") -> dict[str, Any]:
     scope = scope if scope in SCOPES else "overall"
@@ -1422,14 +1410,13 @@ def leaderboard(scope: str = "overall", limit: int = 50, user_id: str | None = N
     period_key, period_start, period_end = _week_bounds_from_key(week)
     if period == "all_time":
         period_key = ALL_TIME_KEY
-    order = "s.score DESC, s.wins DESC, s.max_streak DESC, CASE WHEN s.wins > 0 THEN CAST(s.total_guesses AS REAL) / s.wins ELSE 999 END ASC, s.updated_at DESC"
+    order = _LEADERBOARD_ORDER
     source = "player_stats" if period == "all_time" else "player_period_stats"
     where = "s.scope = ? AND s.games_played > 0" if period == "all_time" else "s.scope = ? AND s.period_type = 'weekly' AND s.period_key = ? AND s.games_played > 0"
     params = (scope, limit) if period == "all_time" else (scope, period_key, limit)
     all_params = (scope,) if period == "all_time" else (scope, period_key)
     with _conn() as conn:
         _finalize_previous_weeks(conn)
-        _repair_leaderboard_stats(conn)
         rows = [_row_to_dict(row) for row in _execute(
             conn,
             f"""
@@ -1444,19 +1431,18 @@ def leaderboard(scope: str = "overall", limit: int = 50, user_id: str | None = N
             """,
             params,
         ).fetchall()]
-        all_rows = [_row_to_dict(row) for row in _execute(
-            conn,
-            f"""
-            SELECT p.user_id, p.username, p.emoji, s.scope, s.score, s.games_played, s.wins, s.losses,
-                   s.current_streak, s.max_streak, s.total_guesses, s.hint_games, s.hint_wins,
-                   s.guess_1, s.guess_2, s.guess_3, s.guess_4, s.guess_5, s.guess_6, s.updated_at
-            FROM {source} s
-            JOIN players p ON p.user_id = s.user_id
-            WHERE {where}
-            ORDER BY {order}
-            """,
-            all_params,
-        ).fetchall()]
+        current = next(((index, row) for index, row in enumerate(rows, 1) if row["user_id"] == user_id), None)
+        if user_id and current is None:
+            rank = _rank_for(conn, user_id, scope, period, period_key)
+            if rank is not None:
+                row = _row_to_dict(_execute(conn, f"""
+                    SELECT p.user_id, p.username, p.emoji, s.*
+                    FROM {source} s JOIN players p ON p.user_id = s.user_id
+                    WHERE {where} AND s.user_id = ?
+                    """, (*all_params, user_id)).fetchone())
+                if row:
+                    current = (rank, row)
+        badges = _leaderboard_badges(conn, [r["user_id"] for r in rows] + ([current[1]["user_id"]] if current else []))
 
         def decorate(row: dict[str, Any], rank: int) -> dict[str, Any]:
             stats = _decorate_stats(row, scope)
@@ -1464,18 +1450,13 @@ def leaderboard(scope: str = "overall", limit: int = 50, user_id: str | None = N
                 "rank": rank,
                 "user_id": row["user_id"],
                 "username": row["username"],
-                "emoji": row.get("emoji") or "ðŸ™‚",
+                "emoji": row.get("emoji") or "🙂",
                 **{key: value for key, value in stats.items() if key != "scope"},
-                "badges": _top_achievements(conn, row["user_id"]),
+                "badges": badges[row["user_id"]],
             }
 
         decorated = [decorate(row, index + 1) for index, row in enumerate(rows)]
-        current_user = None
-        if user_id:
-            for index, row in enumerate(all_rows):
-                if row["user_id"] == user_id:
-                    current_user = decorate(row, index + 1)
-                    break
+        current_user = decorate(current[1], current[0]) if current else None
     return {
         "scope": scope,
         "period": period,
@@ -1492,7 +1473,6 @@ def public_profile(user_id: str) -> dict[str, Any] | None:
     week_key, week_start, week_end = _week_bounds()
     with _conn() as conn:
         _finalize_previous_weeks(conn)
-        _repair_leaderboard_stats(conn)
         player = _row_to_dict(_execute(conn, "SELECT user_id, username, emoji, created_at FROM players WHERE user_id = ?", (user_id,)).fetchone())
         if not player:
             return None

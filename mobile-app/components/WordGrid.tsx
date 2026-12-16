@@ -7,12 +7,12 @@ import Animated, {
 
 // ── Colour constants — plain JS objects, safe to use inside reanimated worklets ──
 const COLORS = {
-  correct:      { bg: '#2f8d46', border: '#2f8d46' },
-  present:      { bg: '#d6a524', border: '#d6a524' },
-  absent:       { bg: '#0b1219', border: '#0b1219' },
-  empty:        { bg: '#3b4652', border: '#2a3544' },
-  locked:       { bg: '#111820', border: '#18212b' },
-  filledBorder: '#5a6573',
+  correct:      { bg: '#226B44', border: '#4D986C' },
+  present:      { bg: '#F4CD72', border: '#F4CD72' },
+  absent:       { bg: '#23303A', border: '#344451' },
+  empty:        { bg: '#17232C', border: '#445561' },
+  locked:       { bg: '#111820', border: '#26343E' },
+  filledBorder: '#9BF0B0',
 } as const;
 
 // Always render this many rows so the grid height never jumps between difficulties
@@ -57,15 +57,16 @@ interface CellProps {
   isPastRow:       boolean;
   isCurrentRow:    boolean;
   isLocked:        boolean;   // row beyond difficulty's maxGuesses
+  rowIndex:        number;
   invalidShake:    number;
   size:            number;
 }
 
-const Cell: React.FC<CellProps> = ({
-  letter, status, colIndex,
+const Cell = React.memo(function Cell({
+  letter, status, colIndex, rowIndex,
   isJustSubmitted, isPastRow, isCurrentRow,
   isLocked, invalidShake, size,
-}) => {
+}: CellProps) {
   const rotateY = useSharedValue(isPastRow && !isJustSubmitted ? 180 : 0);
   const scale   = useSharedValue(1);
   const shakeX  = useSharedValue(0);
@@ -130,12 +131,15 @@ const Cell: React.FC<CellProps> = ({
     const flipped = rotateY.value > 90 || (isPastRow && !isJustSubmitted);
     return {
       transform: [{ rotateY: IS_WEB ? '0deg' : (flipped ? '180deg' : '0deg') }],
-      color:     flipped ? '#ffffff' : '#f8fafc',
+      color:     flipped && status === 'present' ? '#192319' : '#F8FAFC',
     };
   });
 
   return (
-    <Animated.View style={[
+    <Animated.View
+      accessible={!isLocked}
+      accessibilityLabel={isLocked ? undefined : `Row ${rowIndex + 1}, letter ${colIndex + 1}: ${letter || 'empty'}${isPastRow ? status === 'correct' ? ', correct position' : status === 'present' ? ', in the word' : ', not in the word' : ''}`}
+      style={[
       styles.cell,
       { width: size, height: size, borderRadius: 8 },
       cellStyle,
@@ -145,7 +149,7 @@ const Cell: React.FC<CellProps> = ({
       </Animated.Text>
     </Animated.View>
   );
-};
+});
 
 // ── Grid ──────────────────────────────────────────────────────────────────────
 export const WordGrid: React.FC<WordGridProps> = ({
@@ -172,6 +176,7 @@ export const WordGrid: React.FC<WordGridProps> = ({
           letter={isLocked ? '' : (word[j] ?? '')}
           status={rowResults[j] ?? 'empty'}
           colIndex={j}
+          rowIndex={i}
           isJustSubmitted={isJustSubmitted}
           isPastRow={isPastRow}
           isCurrentRow={isCurrentRow}

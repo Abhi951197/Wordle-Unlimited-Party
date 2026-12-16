@@ -19,7 +19,7 @@ export default function HowToPlayPage() {
         },
         {
           title: 'Party Mode',
-          body: 'Party mode lets friends join the same room, talk with optional voice chat, and play on shared or individual boards while staying connected.',
+          body: 'Party mode lets friends join with a room code or invite link and play on a shared board or on their own boards.',
         },
         {
           title: 'Hints and Meanings',

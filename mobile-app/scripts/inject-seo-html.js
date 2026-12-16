@@ -5,7 +5,7 @@ const DIST_DIR = path.resolve(__dirname, '..', 'dist');
 const SITE_URL = 'https://wordle-unlimited-party.vercel.app';
 const SITE_NAME = 'Wordle Unlimited Party';
 const SITE_TITLE = 'Wordle Unlimited Party – Multiplayer Word Game';
-const SITE_DESCRIPTION = 'Play Wordle Unlimited Party online with friends. Enjoy unlimited puzzles, real-time multiplayer, voice chat, hints, and multiple difficulty levels for free.';
+const SITE_DESCRIPTION = 'Play unlimited Wordle with friends. Create a room, share a code, and solve on a shared board or play on your own.';
 
 const websiteStructuredData = {
   '@context': 'https://schema.org',
@@ -15,24 +15,35 @@ const websiteStructuredData = {
   url: `${SITE_URL}/`,
 };
 
-function upsertMeta(html, attr, value, tag) {
-  const pattern = new RegExp(`<meta\\s+${attr}=["']${value}["'][^>]*>`, 'i');
-  if (pattern.test(html)) {
-    return html.replace(pattern, tag);
-  }
-  return html.replace('</head>', `${tag}</head>`);
+// Expo can emit the selected attributes in either order. Keep the metadata the
+// route already exported rather than replacing it with the homepage defaults.
+function keepFirstOrInsert(html, pattern, fallback) {
+  const head = html.match(/<head(?:\s[^>]*)?>[\s\S]*?<\/head>/i);
+  if (!head) throw new Error('Expo export is missing a head element');
+  let seen = false;
+  const next = head[0].replace(pattern, tag => {
+    if (seen) return '';
+    seen = true;
+    return tag;
+  });
+  return html.slice(0, head.index)
+    + (seen || !fallback ? next : next.replace(/<\/head>/i, fallback + '</head>'))
+    + html.slice(head.index + head[0].length);
+}
+
+function metaPattern(attr, value) {
+  const literal = value.replace(/[.*+?^$(){}|\[\]\\]/g, '\\$&');
+  return new RegExp(`<meta\\b(?=[^>]*\\s${attr}\\s*=\\s*["']${literal}["'])[^>]*>`, 'gi');
 }
 
 function ensureHeadSignals(html) {
-  html = html.replace(/<title>[\s\S]*?<\/title>/i, `<title>${SITE_TITLE}</title>`);
-  if (!/<title>[\s\S]*?<\/title>/i.test(html)) {
-    html = html.replace('</head>', `<title>${SITE_TITLE}</title></head>`);
-  }
-
-  html = upsertMeta(html, 'name', 'description', `<meta name="description" content="${SITE_DESCRIPTION}">`);
-  html = upsertMeta(html, 'name', 'application-name', `<meta name="application-name" content="${SITE_NAME}">`);
-  html = upsertMeta(html, 'property', 'og:site_name', `<meta property="og:site_name" content="${SITE_NAME}">`);
-  html = upsertMeta(html, 'property', 'og:title', `<meta property="og:title" content="${SITE_TITLE}">`);
+  html = keepFirstOrInsert(html, /<title\b[^>]*>[\s\S]*?<\/title>/gi, `<title>${SITE_TITLE}</title>`);
+  html = keepFirstOrInsert(html, metaPattern('name', 'description'), `<meta name="description" content="${SITE_DESCRIPTION}">`);
+  html = keepFirstOrInsert(html, metaPattern('name', 'application-name'), `<meta name="application-name" content="${SITE_NAME}">`);
+  html = keepFirstOrInsert(html, metaPattern('property', 'og:site_name'), `<meta property="og:site_name" content="${SITE_NAME}">`);
+  html = keepFirstOrInsert(html, metaPattern('property', 'og:title'), `<meta property="og:title" content="${SITE_TITLE}">`);
+  html = keepFirstOrInsert(html, metaPattern('property', 'og:description'), `<meta property="og:description" content="${SITE_DESCRIPTION}">`);
+  html = keepFirstOrInsert(html, /<link\b(?=[^>]*\srel\s*=\s*["']canonical["'])[^>]*>/gi);
 
   if (!html.includes('"@type":"WebSite"') && !html.includes('"@type": "WebSite"')) {
     html = html.replace(
@@ -52,7 +63,7 @@ const pages = [
 <main id="seo-content" class="seo-content" aria-label="Wordle Unlimited Party overview">
   <header class="seo-hero">
     <h1>Wordle Unlimited Party</h1>
-    <p>Play unlimited multiplayer Wordle online with friends. Create a party room, share the link, talk with voice chat, and solve word puzzles together in real time.</p>
+    <p>Play unlimited Wordle with friends. Create a room, share a code, and solve on a shared board or play on your own.</p>
   </header>
   <section>
     <h2>Game Modes</h2>
@@ -67,7 +78,6 @@ const pages = [
     <ul>
       <li>Unlimited Wordle puzzles with no login required.</li>
       <li>Real-time multiplayer party rooms for friends.</li>
-      <li>Optional LiveKit voice chat while playing.</li>
       <li>Shared boards, individual boards, hints, answer meanings, and statistics.</li>
       <li>Multiple difficulty levels for casual and serious word game players.</li>
     </ul>
@@ -96,7 +106,7 @@ const pages = [
   </header>
   <section><h2>Basic Rules</h2><p>Guess the hidden five-letter word before you run out of guesses. Green letters are correct, yellow letters are in the word but placed differently, and dark letters are not in the answer.</p></section>
   <section><h2>Solo Mode</h2><p>Solo mode is a classic unlimited Wordle experience with difficulty levels and statistics.</p></section>
-  <section><h2>Party Mode</h2><p>Party mode lets friends join the same room, use shared or private boards, and optionally talk with voice chat.</p></section>
+  <section><h2>Party Mode</h2><p>Party mode lets friends join the same room, play on shared or individual boards.</p></section>
 </main>`,
   },
   {
@@ -104,7 +114,7 @@ const pages = [
     label: 'Wordle Unlimited Party features',
     html: String.raw`
 <main id="seo-content" class="seo-content" aria-label="Wordle Unlimited Party features">
-  <header class="seo-hero"><h1>Wordle Unlimited Party Features</h1><p>Explore multiplayer rooms, voice chat, shared boards, hints, meanings, statistics, and difficulty levels.</p></header>
+  <header class="seo-hero"><h1>Wordle Unlimited Party Features</h1><p>Explore multiplayer rooms, shared boards, hints, meanings, statistics, and difficulty levels.</p></header>
   <section><h2>Multiplayer Rooms</h2><p>Create a room, share a code or invite link, and play Wordle online with friends from different devices.</p></section>
   <section><h2>Shared and Individual Boards</h2><p>Use shared boards to solve together or individual boards while staying in the same party room.</p></section>
   <section><h2>Learning Tools</h2><p>Hints, answer meanings, statistics, and difficulty levels help casual and serious word game players.</p></section>

@@ -6,7 +6,7 @@ export default function FeaturesPage() {
       path="/features"
       title="Features - Wordle Unlimited Party"
       eyebrow="Features"
-      description="Explore Wordle Unlimited Party features including multiplayer rooms, voice chat, shared boards, hints, meanings, and difficulty levels."
+      description="Explore Wordle Unlimited Party features including multiplayer rooms, shared boards, hints, meanings, and difficulty levels."
       sections={[
         {
           title: 'Multiplayer Rooms',
@@ -17,8 +17,8 @@ export default function FeaturesPage() {
           body: 'Use a shared board when everyone wants to solve together, or play individual boards while staying in the same party room.',
         },
         {
-          title: 'Voice and Chat',
-          body: 'Live voice chat and room text chat make the game feel social without requiring a separate call.',
+          title: 'Invite Friends',
+          body: 'Share a room code or invite link. Friends can join in their browser without installing the app.',
         },
         {
           title: 'Learning Tools',

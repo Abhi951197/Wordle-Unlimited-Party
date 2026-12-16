@@ -469,12 +469,16 @@ export const GameStateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
     void fetchFriends();
     const wsBase = API_URL.replace(/^http/, 'ws');
-    const socket = new WebSocket(`${wsBase}/ws?user_id=${encodeURIComponent(leaderboardProfile.user_id)}&leaderboard_token=${encodeURIComponent(leaderboardProfile.leaderboard_token)}`);
+    const socket = new WebSocket(`${wsBase}/ws`);
+    let authenticated = false;
     socialSocketRef.current = socket;
     socket.onmessage = event => {
       try {
         const message = JSON.parse(event.data);
-        if (message.type === 'friend_request') {
+        if (message.type === 'authenticated') {
+          authenticated = true;
+          sendPresence();
+        } else if (message.type === 'friend_request') {
           showToast('New friend request', 'info');
           void fetchFriends();
         } else if (message.type === 'friend_response') {
@@ -503,7 +507,10 @@ export const GameStateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     const statusForPresence = () => roomId ? 'party' : dailyDate ? 'daily' : sessionId ? 'solo' : 'online';
     const sendPresence = () => {
       const payload = JSON.stringify({ type: 'presence', status: statusForPresence(), room_id: roomId });
-      if (socket.readyState === WebSocket.OPEN) socket.send(payload);
+      if (authenticated && socket.readyState === WebSocket.OPEN) {
+        socket.send(payload);
+        return;
+      }
       fetch(`${API_URL}/presence`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -515,7 +522,11 @@ export const GameStateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         }),
       }).catch(() => {});
     };
-    socket.onopen = sendPresence;
+    socket.onopen = () => socket.send(JSON.stringify({
+      type: 'authenticate',
+      user_id: leaderboardProfile.user_id,
+      leaderboard_token: leaderboardProfile.leaderboard_token,
+    }));
     const timer = setInterval(sendPresence, 25000);
     return () => {
       clearInterval(timer);
@@ -918,15 +929,13 @@ export const GameStateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }
   };
 
-  const authQuery = (profile = leaderboardProfile) => {
-    if (!profile) return '';
-    return `user_id=${encodeURIComponent(profile.user_id)}&leaderboard_token=${encodeURIComponent(profile.leaderboard_token)}`;
-  };
+  const authHeaders = (profile = leaderboardProfile): Record<string, string> =>
+    profile ? { Authorization: `Bearer ${profile.leaderboard_token}` } : {};
 
   const fetchFriends = async () => {
     if (!leaderboardProfile) return null;
     try {
-      const res = await fetch(`${API_URL}/friends?${authQuery(leaderboardProfile)}`);
+      const res = await fetch(`${API_URL}/friends?user_id=${encodeURIComponent(leaderboardProfile.user_id)}`, { headers: authHeaders() });
       if (!res.ok) return null;
       const data = await res.json();
       setFriendsState(data);
@@ -1303,9 +1312,10 @@ export const GameStateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const startGame = async (diff: string) => {
     try {
       const leaderboardQuery = leaderboardProfile
-        ? `&leaderboard_user_id=${encodeURIComponent(leaderboardProfile.user_id)}&leaderboard_token=${encodeURIComponent(leaderboardProfile.leaderboard_token)}`
+        ? `&leaderboard_user_id=${encodeURIComponent(leaderboardProfile.user_id)}`
         : '';
-      const res = await fetch(`${API_URL}/word?difficulty=${diff}${leaderboardQuery}`);
+      const res = await fetch(`${API_URL}/word?difficulty=${encodeURIComponent(diff)}${leaderboardQuery}`, { headers: authHeaders() });
+      if (!res.ok) throw new Error('game');
       const data = await res.json();
       resetBoardState();
       setDailyDate(null);
@@ -1347,9 +1357,9 @@ export const GameStateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         }
       }
       const leaderboardQuery = leaderboardProfile
-        ? `?leaderboard_user_id=${encodeURIComponent(leaderboardProfile.user_id)}&leaderboard_token=${encodeURIComponent(leaderboardProfile.leaderboard_token)}`
+        ? `?leaderboard_user_id=${encodeURIComponent(leaderboardProfile.user_id)}`
         : '';
-      const res = await fetch(`${API_URL}/daily-word${leaderboardQuery}`);
+      const res = await fetch(`${API_URL}/daily-word${leaderboardQuery}`, { headers: authHeaders() });
       if (!res.ok) throw new Error('daily');
       const data = await res.json();
       resetBoardState();
