@@ -56,11 +56,11 @@ export default function RootLayout() {
           <title>{SITE_TITLE}</title>
           <meta name="description" content={SITE_DESCRIPTION} />
           <meta name="robots" content="index,follow" />
-          <meta name="theme-color" content="#16C75A" />
+          <meta name="theme-color" content="#08201A" />
           <meta name="application-name" content="Wordle Unlimited Party" />
           <link rel="canonical" href={SITE_URL} />
-          <link rel="icon" type="image/png" href="/favicon.png" />
-          <link rel="apple-touch-icon" href="/favicon.png" />
+          <link rel="icon" type="image/png" sizes="96x96" href="/icons/wordle-tile-v1-96.png" />
+          <link rel="apple-touch-icon" sizes="180x180" href="/icons/wordle-tile-v1-180.png" />
           <link rel="manifest" href="/site.webmanifest" />
           <meta name="keywords" content="wordle unlimited, wordle multiplayer, word game online, play wordle with friends, wordle party" />
           <meta property="og:type" content="website" />

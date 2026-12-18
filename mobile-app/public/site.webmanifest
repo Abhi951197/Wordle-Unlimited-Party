@@ -1,21 +1,31 @@
 {
   "name": "Wordle Unlimited Party",
   "short_name": "Wordle Party",
-  "description": "Play unlimited Wordle online with friends, real-time multiplayer boards, voice chat, hints, and difficulty levels.",
+  "description": "Play unlimited Wordle on your own or with friends in real-time party rooms.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#071018",
-  "theme_color": "#16C75A",
+  "background_color": "#08201A",
+  "theme_color": "#08201A",
   "icons": [
     {
-      "src": "/favicon.png",
-      "sizes": "128x128",
-      "type": "image/png"
+      "src": "/icons/wordle-tile-v1-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
     },
     {
-      "src": "/brand-logo.png",
-      "sizes": "1536x1024",
-      "type": "image/png"
+      "src": "/icons/wordle-tile-v1-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/wordle-tile-v1-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
-  ]
+  ],
+  "id": "/",
+  "scope": "/"
 }
