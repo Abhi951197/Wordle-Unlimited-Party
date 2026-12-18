@@ -157,6 +157,7 @@ export default function GameScreen() {
   const [challengeStarting, setChallengeStarting] = useState(false);
   const [hintPending, setHintPending] = useState(false);
   const [resultPending, setResultPending] = useState(false);
+  const nextPuzzleInFlight = useRef(false);
   const [gameTransitionError, setGameTransitionError] = useState('');
   const [startNotice, setStartNotice] = useState('');
   const chatScrollRef = useRef<ScrollView>(null);
@@ -166,7 +167,15 @@ export default function GameScreen() {
   const [recentRooms, setRecentRooms] = useState<RecentRoom[]>([]);
   const [settings, setSettings] = useState<AppSettings>({ sound: true, vibration: true, voiceChat: true, defaultDifficulty: 'easy', theme: 'dark' });
   const [statsTab, setStatsTab] = useState<StatsTab>('overall');
-  const [showResultOverlay, setShowResultOverlay] = useState(false);
+  const [resultSessionId, setResultSessionId] = useState<string | null>(null);
+  const autoShownResults = useRef(new Set<string>());
+  const showResultOverlay = !!sessionId && resultSessionId === sessionId && gameStatus !== 'playing';
+  const closeResult = () => setResultSessionId(null);
+  const openResult = () => {
+    if (!sessionId || gameStatus === 'playing') return;
+    autoShownResults.current.add(sessionId);
+    setResultSessionId(sessionId);
+  };
   const palette = PALETTES[settings.theme];
   const gameTone = GAME_TONES[settings.theme];
   const themed = useMemo(() => createThemeStyles(palette), [palette]);
@@ -233,14 +242,16 @@ export default function GameScreen() {
   }, []);
 
   useEffect(() => {
-    if (gameStatus === 'playing') {
-      setShowResultOverlay(false);
-      return;
-    }
-    playFeedback(gameStatus === 'won' ? 'win' : 'submit', false);
-    const timer = setTimeout(() => setShowResultOverlay(true), 1000);
+    if (!sessionId || gameStatus === 'playing' || (view !== 'solo' && (view !== 'party' || !roomId))
+      || autoShownResults.current.has(sessionId)) return;
+    const timer = setTimeout(() => {
+      if (autoShownResults.current.has(sessionId)) return;
+      autoShownResults.current.add(sessionId);
+      playFeedback(gameStatus === 'won' ? 'win' : 'submit', false);
+      setResultSessionId(sessionId);
+    }, 1000);
     return () => clearTimeout(timer);
-  }, [gameStatus, sessionId]);
+  }, [gameStatus, sessionId, view, roomId]);
 
   useEffect(() => {
     if (!leaderboardProfile) return;
@@ -865,16 +876,19 @@ export default function GameScreen() {
   };
 
   const nextPuzzle = async (mode: 'solo' | 'shared' | 'individual') => {
-    if (resultPending) return;
+    if (nextPuzzleInFlight.current) return;
+    nextPuzzleInFlight.current = true;
     setResultPending(true);
     setGameTransitionError('');
     try {
       if (mode === 'shared') await createSharedGame();
       else if (mode === 'individual') await createIndividualGame();
-      else if (!await startGame(dailyDate ? settings.defaultDifficulty : difficulty)) setGameTransitionError('Could not start a new puzzle. Try again.');
+      else if (await startGame(dailyDate ? settings.defaultDifficulty : difficulty)) closeResult();
+      else setGameTransitionError('Could not start a new puzzle. Try again.');
     } catch {
       setGameTransitionError('Could not start a new puzzle. Try again.');
     } finally {
+      nextPuzzleInFlight.current = false;
       setResultPending(false);
     }
   };
@@ -928,7 +942,7 @@ export default function GameScreen() {
       ) : (
         <View style={gameStyles.statusRow}>
           <Text style={[gameStyles.statusText, { color: gameTone.ink }]}>{gameStatus === 'won' ? 'Puzzle solved' : 'Puzzle complete'}</Text>
-          <GameButton tone={gameTone} onPress={() => setShowResultOverlay(true)}>View result</GameButton>
+          <GameButton tone={gameTone} onPress={openResult}>View result</GameButton>
         </View>
       )}
       {roomId && (
@@ -1499,8 +1513,8 @@ export default function GameScreen() {
         )) : <Text style={[gameStyles.body, { color: gameTone.muted }]}>No clues revealed yet.</Text>}
       </GameSheet>
 
-      <GameSheet visible={showResultOverlay && !leaderboardModal && gameStatus !== 'playing' && (view === 'solo' || (view === 'party' && !!roomId))}
-        onClose={() => setShowResultOverlay(false)} tone={gameTone}
+      <GameSheet visible={showResultOverlay && !leaderboardModal && (view === 'solo' || (view === 'party' && !!roomId))}
+        onClose={closeResult} tone={gameTone}
         eyebrow={dailyDate ? 'Daily challenge' : roomId ? 'Party results' : 'Solo results'}
         title={gameStatus === 'won' ? 'Puzzle solved!' : 'Out of guesses'}>
         <View style={[gameStyles.hero, { backgroundColor: gameTone.secondary, borderColor: gameTone.border }]}>
@@ -1538,8 +1552,8 @@ export default function GameScreen() {
           <GameButton tone={gameTone} kind="primary" disabled={resultPending} busy={resultPending} onPress={() => nextPuzzle('solo')}>{resultPending ? 'Starting…' : dailyDate ? 'Play unlimited' : 'Play again'}</GameButton>
         )}
         <View style={gameStyles.row}>
-          <GameButton tone={gameTone} flexible onPress={() => setShowResultOverlay(false)}>Review board</GameButton>
-          <GameButton tone={gameTone} flexible onPress={() => { setShowResultOverlay(false); void openLeaderboard('overall'); }}>Leaderboard</GameButton>
+          <GameButton tone={gameTone} flexible onPress={closeResult}>Review board</GameButton>
+          <GameButton tone={gameTone} flexible onPress={() => { closeResult(); void openLeaderboard('overall'); }}>Leaderboard</GameButton>
         </View>
         {(gameTransitionError || toast?.type === 'error') && <Text accessibilityRole="alert" style={[gameStyles.small, { color: gameTone.danger }]}>{gameTransitionError || toast?.message}</Text>}
       </GameSheet>

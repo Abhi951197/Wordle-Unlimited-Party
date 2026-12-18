@@ -381,7 +381,8 @@ export const GameStateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const sessionIdRef = useRef<string | null>(null);
   const dailyDateRef = useRef<string | null>(null);
   const socialSocketRef = useRef<WebSocket | null>(null);
-  const submittingRef = useRef(false);
+  type GuessAttempt = { sessionId: string; roomId: string | null; playerId: string | null; guess: string; createdAt: number };
+  const submittingRef = useRef<GuessAttempt | null>(null);
   const inputSyncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inputSyncSeq = useRef(0);
   const lastLocalInputAt = useRef(0);
@@ -389,7 +390,7 @@ export const GameStateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const lastGuessCountRef = useRef(0);
   const localDraftActiveRef = useRef(false);
   const locallyRecordedSessionsRef = useRef<Set<string>>(new Set());
-  const pendingSubmitRecoveryRef = useRef<{ guess: string; createdAt: number } | null>(null);
+  const pendingSubmitRecoveryRef = useRef<GuessAttempt | null>(null);
   const roomPlayersRef = useRef<RoomPlayer[]>([]);
 
   useEffect(() => {
@@ -412,13 +413,13 @@ export const GameStateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     if (Platform.OS !== 'web' || typeof window === 'undefined') return;
     const retry = async () => {
       const pending = pendingSubmitRecoveryRef.current;
-      if (!pending) return;
+      if (!pending || submittingRef.current === pending) return;
       if (Date.now() - pending.createdAt > 120000) {
         pendingSubmitRecoveryRef.current = null;
         return;
       }
-      const recovered = await recoverSubmittedGuess(pending.guess);
-      if (recovered) {
+      const recovered = await recoverSubmittedGuess(pending);
+      if (recovered && pendingSubmitRecoveryRef.current === pending) {
         pendingSubmitRecoveryRef.current = null;
       }
     };
@@ -1113,6 +1114,8 @@ export const GameStateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const triggerShake = () => setInvalidShake(v => v + 1);
 
   const resetBoardState = () => {
+    pendingSubmitRecoveryRef.current = null;
+    submittingRef.current = null;
     setGuesses([]);
     setResults([]);
     setCurrentGuess('');
@@ -1168,6 +1171,8 @@ export const GameStateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     const guessCountChanged = nextGuessCount !== lastGuessCountRef.current;
     const serverInputVersion = board.input_version ?? 0;
     if (sessionChanged) {
+      pendingSubmitRecoveryRef.current = null;
+      submittingRef.current = null;
       localDraftActiveRef.current = false;
       currentGuessRef.current = '';
     }
@@ -1267,33 +1272,50 @@ export const GameStateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     });
   };
 
-  const recordRecoveredSoloCompletion = async (board: BoardState) => {
-    if (roomId || !board.game_over || locallyRecordedSessionsRef.current.has(board.session_id)) return;
-    locallyRecordedSessionsRef.current.add(board.session_id);
-    await saveCompletedStats(!!board.won, board.guesses?.length ?? 0, (board.hints_used ?? 0) > 0, board.difficulty);
-    await recordDailyCompletion(!!board.won, board.daily_date ?? dailyDateRef.current);
+  const recordSoloCompletion = async (
+    completedSessionId: string, didWin: boolean, count: number, usedHints: boolean,
+    completedDifficulty: string, completedDay: string | null,
+  ) => {
+    if (locallyRecordedSessionsRef.current.has(completedSessionId)) return;
+    locallyRecordedSessionsRef.current.add(completedSessionId);
+    await saveCompletedStats(didWin, count, usedHints, completedDifficulty);
+    await recordDailyCompletion(didWin, completedDay);
   };
 
-  const recoverSubmittedGuess = async (submittedGuess: string) => {
+  const isActiveGuess = (attempt: GuessAttempt) =>
+    pendingSubmitRecoveryRef.current === attempt && sessionIdRef.current === attempt.sessionId
+      && latestRoomRef.current.roomId === attempt.roomId && latestRoomRef.current.playerId === attempt.playerId;
+
+  const recoverSubmittedGuess = async (attempt: GuessAttempt) => {
+    if (!isActiveGuess(attempt)) return false;
     try {
-      if (roomId && playerId) {
-        const res = await fetch(`${API_URL}/rooms/${roomId}?player_id=${playerId}`);
+      if (attempt.roomId && attempt.playerId) {
+        const res = await fetch(`${API_URL}/rooms/${attempt.roomId}?player_id=${attempt.playerId}`);
         if (!res.ok) return false;
         const data = await res.json();
-        const active = data.active_board === 'individual' ? data.individual_board : data.shared_board;
-        const landed = !!active?.guesses?.includes(submittedGuess) || !!data.guesses?.includes(submittedGuess);
-        applyRoomState(data, playerId);
-        return landed || !!active?.game_over || !!data.game_over;
+        if (!isActiveGuess(attempt)) return false;
+        const active = data.active_board === 'individual' ? data.individual_board
+          : data.active_board === 'challenge' ? data.challenge_board : data.shared_board;
+        const landed = !!active?.guesses?.includes(attempt.guess) || !!data.guesses?.includes(attempt.guess);
+        const finished = !!active?.game_over || !!data.game_over;
+        if (landed || finished) pendingSubmitRecoveryRef.current = null;
+        applyRoomState(data, attempt.playerId);
+        return landed || finished;
       }
 
-      const activeSessionId = sessionIdRef.current;
-      if (!activeSessionId) return false;
-      const res = await fetch(`${API_URL}/sessions/${activeSessionId}`);
+      const res = await fetch(`${API_URL}/sessions/${attempt.sessionId}`);
       if (!res.ok) return false;
       const board: BoardState = await res.json();
-      const landed = !!board.guesses?.includes(submittedGuess);
+      if (!isActiveGuess(attempt) || board.session_id !== attempt.sessionId) return false;
+      const landed = !!board.guesses?.includes(attempt.guess);
+      if (landed || board.game_over) pendingSubmitRecoveryRef.current = null;
       applyBoard(board);
-      await recordRecoveredSoloCompletion(board);
+      if (board.game_over) {
+        void recordSoloCompletion(
+          board.session_id, !!board.won, board.guesses?.length ?? 0, (board.hints_used ?? 0) > 0,
+          board.difficulty, board.daily_date ?? dailyDateRef.current,
+        ).catch(() => {});
+      }
       return landed || !!board.game_over;
     } catch {
       return false;
@@ -1317,6 +1339,8 @@ export const GameStateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       const res = await fetch(`${API_URL}/word?difficulty=${encodeURIComponent(diff)}${leaderboardQuery}`, { headers: authHeaders() });
       if (!res.ok) throw new Error('game');
       const data = await res.json();
+      if (typeof data.session_id !== 'string' || !data.session_id || data.session_id === sessionIdRef.current
+        || !Number.isInteger(data.length) || data.length < 1) throw new Error('invalid new puzzle');
       resetBoardState();
       setDailyDate(null);
       dailyDateRef.current = null;
@@ -1749,9 +1773,11 @@ export const GameStateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       }
     }
 
+    const attempt: GuessAttempt = { sessionId, roomId, playerId, guess, createdAt: Date.now() };
+    const completedDailyDate = dailyDateRef.current;
     try {
-      submittingRef.current = true;
-      pendingSubmitRecoveryRef.current = { guess, createdAt: Date.now() };
+      submittingRef.current = attempt;
+      pendingSubmitRecoveryRef.current = attempt;
       if (inputSyncTimer.current) clearTimeout(inputSyncTimer.current);
       inputSyncSeq.current += 1;
       const endpoint = roomId && playerId ? `${API_URL}/rooms/${roomId}/guess` : `${API_URL}/guess`;
@@ -1774,28 +1800,27 @@ export const GameStateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         body: JSON.stringify(body),
       });
 
+      if (!isActiveGuess(attempt)) return;
       if (res.status === 422) {
+        pendingSubmitRecoveryRef.current = null;
         triggerShake();
         showToast('Not in word list', 'error');
         return;
       }
       if (res.status === 409) {
-        const recovered = await recoverSubmittedGuess(guess);
-        if (recovered) {
-          pendingSubmitRecoveryRef.current = null;
-        } else {
-          pendingSubmitRecoveryRef.current = null;
-          showToast('That guess is already being submitted', 'warning');
-        }
+        const recovered = await recoverSubmittedGuess(attempt);
+        if (!recovered && isActiveGuess(attempt)) showToast('That guess is already being submitted', 'warning');
         return;
       }
       if (!res.ok) {
+        pendingSubmitRecoveryRef.current = null;
         triggerShake();
         showToast('Something went wrong', 'error');
         return;
       }
 
       const data = await res.json();
+      if (!isActiveGuess(attempt)) return;
       pendingSubmitRecoveryRef.current = null;
       setLastSubmittedRow(guesses.length);
       setCurrentGuess('');
@@ -1832,39 +1857,24 @@ export const GameStateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       }
       setLetterStates(newStates);
 
-      setTimeout(async () => {
-        const completedDailyDate = dailyDateRef.current;
-        if (data.won) {
-          locallyRecordedSessionsRef.current.add(sessionId);
-          setAnswer(data.answer);
-          setAnswerInfo(data.answer_info ?? null);
-          setHintsUsed(data.hints_used ?? hintsUsed);
-          await saveCompletedStats(true, newGuesses.length, (data.hints_used ?? hintsUsed) > 0, difficulty);
-          await recordDailyCompletion(true, completedDailyDate);
-          setGameStatus('won');
-          trackEvent('Game Won', { mode: 'solo', difficulty, guesses: newGuesses.length });
-        } else if (data.game_over) {
-          locallyRecordedSessionsRef.current.add(sessionId);
-          setAnswer(data.answer);
-          setAnswerInfo(data.answer_info ?? null);
-          setHintsUsed(data.hints_used ?? hintsUsed);
-          await saveCompletedStats(false, newGuesses.length, (data.hints_used ?? hintsUsed) > 0, difficulty);
-          await recordDailyCompletion(false, completedDailyDate);
-          setGameStatus('lost');
-          trackEvent('Game Lost', { mode: 'solo', difficulty, guesses: newGuesses.length });
-        }
-      }, 1600);
-    } catch {
-      const recovered = await recoverSubmittedGuess(guess);
-      if (recovered) {
-        pendingSubmitRecoveryRef.current = null;
-      } else {
-        pendingSubmitRecoveryRef.current = { guess, createdAt: Date.now() };
-        showToast('Network is slow - try again when connected', 'warning');
+      if (data.won || data.game_over) {
+        const didWin = !!data.won;
+        const completedHints = data.hints_used ?? hintsUsed;
+        setAnswer(data.answer ?? null);
+        setAnswerInfo(data.answer_info ?? null);
+        setHintsUsed(completedHints);
+        setGameStatus(didWin ? 'won' : 'lost');
+        // Persist separately; storage must never reapply an old result to a new puzzle.
+        void recordSoloCompletion(sessionId, didWin, newGuesses.length, completedHints > 0,
+          difficulty, completedDailyDate).catch(() => {});
+        trackEvent(didWin ? 'Game Won' : 'Game Lost', { mode: 'solo', difficulty, guesses: newGuesses.length });
       }
+    } catch {
+      const recovered = await recoverSubmittedGuess(attempt);
+      if (!recovered && isActiveGuess(attempt)) showToast('Network is slow - try again when connected', 'warning');
     } finally {
       setTimeout(() => {
-        submittingRef.current = false;
+        if (submittingRef.current === attempt) submittingRef.current = null;
       }, 450);
     }
   };
